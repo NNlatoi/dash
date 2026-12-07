@@ -511,6 +511,11 @@
             <p class="metric-label">Chế độ chạy</p>
             <h4 id="runModeText" style="margin:4px 0; font-weight:700; color:#2563eb;">CHẠY THEO TẦN SỐ</h4>
           </div>
+          <div style="width:2px; height:55px; background-color:#cbd5e1;"></div>
+          <div>
+            <p class="metric-label">Nhiệt độ biến tần</p>
+            <h4 id="vfdTemp" style="margin:4px 0; font-weight:700; color:#dc2626;">-- °C</h4>
+          </div>
         </div>
       </div>
     </div>
@@ -672,14 +677,14 @@
     <!-- Hướng dẫn map Datastream trên E-Ra Iframe Widget -->
     <details class="config-guide">
       <summary>📌 Hướng dẫn gắn Datastream & Action trên E-Ra EOH Iframe Widget</summary>
-      <p style="margin:8px 0 4px 0;">Thứ tự <code>realtime_configs</code> cần cấu hình trong E-Ra Widget (17 biến):</p>
+      <p style="margin:8px 0 4px 0;">Thứ tự <code>realtime_configs</code> cần cấu hình trong E-Ra Widget (tối đa 20 biến):</p>
       <ol style="margin:0 0 10px 18px; line-height:1.6;">
         <li><strong>[0] V0</strong>: Điện áp PZEM (V) — <strong>[1] V1</strong>: Dòng điện PZEM (A) — <strong>[2] V2</strong>: Công suất PZEM (W)</li>
         <li><strong>[3] V3</strong>: Điện năng PZEM (kWh) — <strong>[4] V4</strong>: Tần số lưới PZEM (Hz) — <strong>[5] V5</strong>: Cosφ PZEM</li>
         <li><strong>[6]</strong>: Nhiệt độ ES35-SW (°C) — <strong>[7]</strong>: Độ ẩm ES35-SW (%)</li>
         <li><strong>[8]</strong>: Tần số biến tần (Hz) — <strong>[9]</strong>: Tốc độ động cơ (RPM) — <strong>[10]</strong>: Dòng biến tần (A) — <strong>[11]</strong>: Điện áp biến tần (V)</li>
         <li><strong>[12]</strong>: Trạng thái Switch 1 (0/1) — <strong>[13]</strong>: Trạng thái Switch 2 (0/1) — <strong>[14]</strong>: Trạng thái Cân bằng / Switch 0 (0/1) — <strong>[15]</strong>: Trạng thái Cảnh báo/Còi (0/1) — <strong>[16]</strong>: Chế độ chạy (0: Theo tần số, 1: Theo tốc độ)</li>
-        <li><em>(Tùy chọn)</em> <strong>[17]</strong>: Bit báo lỗi Modbus ES35-SW (1 = Mất tín hiệu) — <strong>[18]</strong>: Bit báo lỗi Modbus VFC3610 (1 = Mất tín hiệu). Nếu không gắn, Dashboard tự cảnh báo mất tín hiệu sau 15 giây không có dữ liệu mới.</li>
+        <li><strong>[17]</strong>: Bit kết nối Modbus ES35-SW từ PLC (<code>1</code> = Có tín hiệu, <code>0</code> = Mất tín hiệu) — <strong>[18]</strong>: Bit kết nối Modbus VFC3610 từ PLC (<code>1</code> = Có tín hiệu, <code>0</code> = Mất tín hiệu) — <strong>[19]</strong>: Nhiệt độ biến tần VFC3610 (°C).</li>
       </ol>
       <p style="margin:4px 0;">Thứ tự <code>actions</code> (11 hành động):</p>
       <ul style="margin:0 0 0 18px; line-height:1.6;">
@@ -780,7 +785,7 @@
     const latestData = {
       temp: 0, hum: 0,
       pzemV: 0, pzemI: 0, pzemP: 0, pzemE: 0, pzemHz: 50, pzemPf: 0,
-      vfdHz: 0, motorRpm: 0, vfdI: 0, vfdV: 0
+      vfdHz: 0, motorRpm: 0, vfdI: 0, vfdV: 0, vfdTemp: 0
     };
     const logRows = [];
 
@@ -908,6 +913,7 @@
     function renderAllData() {
       document.getElementById('es35Temp').textContent = latestData.temp.toFixed(1) + ' °C';
       document.getElementById('es35Hum').textContent = latestData.hum.toFixed(1) + ' %';
+      document.getElementById('vfdTemp').textContent = latestData.vfdTemp.toFixed(1) + ' °C';
 
       document.getElementById('pzemPower').textContent = latestData.pzemP.toFixed(1) + ' W';
       document.getElementById('pzemEnergy').textContent = latestData.pzemE.toFixed(3) + ' kWh';
@@ -989,8 +995,9 @@
         setModbusBadge(es35ModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
       }
 
-      const vfdRunning = latestData.vfdHz > 0.5 || latestData.motorRpm > 10 || latestData.vfdI > 0.1;
-      const vfdFrozen = vfdRunning && lastVfdChangeAt > 0 && (now - lastVfdChangeAt > FROZEN_VFD_MS);
+      const vfdHasTemp = rtConfigs[19] && latestData.vfdTemp > 0;
+      const vfdActive = vfdHasTemp || latestData.vfdHz > 0.5 || latestData.motorRpm > 10 || latestData.vfdI > 0.1;
+      const vfdFrozen = vfdActive && lastVfdChangeAt > 0 && (now - lastVfdChangeAt > FROZEN_VFD_MS);
       if (vfdFaultBit || noPacket || vfdFrozen) {
         setModbusBadge(vfdModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
         const stateEl = document.getElementById('motorStateText');
@@ -1038,38 +1045,62 @@
           latestData.temp = getVal(values, 6, latestData.temp);
           latestData.hum = getVal(values, 7, latestData.hum);
 
-          es35FaultBit = getVal(values, 17, 0) === 1;
-          const es35HasData = hasValidVal(values, 6) || hasValidVal(values, 7);
-          const es35InvalidZero = latestData.temp === 0 && latestData.hum === 0;
-          const es35Sig = getStamp(values, [6, 7]);
-          if (es35Sig !== prevEs35Sig) {
-            prevEs35Sig = es35Sig;
-            lastEs35ChangeAt = now;
-          }
-          if (es35HasData && !es35InvalidZero && !es35FaultBit && (now - lastEs35ChangeAt <= FROZEN_ES35_MS)) {
-            setModbusBadge(es35ModbusBadge, 'online', 'Modbus: Kết nối tốt');
+          // [17]: Bit PLC báo kết nối Modbus ES35-SW (1 = Có tín hiệu, 0 = Mất tín hiệu)
+          const hasEs35StatusBit = hasValidVal(values, 17);
+          if (hasEs35StatusBit) {
+            es35FaultBit = getVal(values, 17, 0) !== 1;
+            setModbusBadge(
+              es35ModbusBadge,
+              es35FaultBit ? 'offline' : 'online',
+              es35FaultBit ? 'Modbus: Mất tín hiệu' : 'Modbus: Kết nối tốt'
+            );
           } else {
-            setModbusBadge(es35ModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
+            es35FaultBit = false;
+            const es35HasData = hasValidVal(values, 6) || hasValidVal(values, 7);
+            const es35InvalidZero = latestData.temp === 0 && latestData.hum === 0;
+            const es35Sig = getStamp(values, [6, 7]);
+            if (es35Sig !== prevEs35Sig) {
+              prevEs35Sig = es35Sig;
+              lastEs35ChangeAt = now;
+            }
+            if (es35HasData && !es35InvalidZero && (now - lastEs35ChangeAt <= FROZEN_ES35_MS)) {
+              setModbusBadge(es35ModbusBadge, 'online', 'Modbus: Kết nối tốt');
+            } else {
+              setModbusBadge(es35ModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
+            }
           }
 
           latestData.vfdHz = getVal(values, 8, latestData.vfdHz);
           latestData.motorRpm = getVal(values, 9, latestData.motorRpm);
           latestData.vfdI = getVal(values, 10, latestData.vfdI);
           latestData.vfdV = getVal(values, 11, latestData.vfdV);
+          latestData.vfdTemp = getVal(values, 19, latestData.vfdTemp);
 
-          vfdFaultBit = getVal(values, 18, 0) === 1;
-          const vfdHasData = hasValidVal(values, 8) || hasValidVal(values, 9) || hasValidVal(values, 10) || hasValidVal(values, 11);
-          const vfdSig = getStamp(values, [8, 9, 10, 11]);
-          if (vfdSig !== prevVfdSig) {
-            prevVfdSig = vfdSig;
-            lastVfdChangeAt = now;
-          }
-          const vfdRunning = latestData.vfdHz > 0.5 || latestData.motorRpm > 10 || latestData.vfdI > 0.1;
-          const vfdFrozen = vfdRunning && (now - lastVfdChangeAt > FROZEN_VFD_MS);
-          if (vfdHasData && !vfdFaultBit && !vfdFrozen) {
-            setModbusBadge(vfdModbusBadge, 'online', 'Modbus: Kết nối tốt');
+          // [18]: Bit PLC báo kết nối Modbus VFC3610 (1 = Có tín hiệu, 0 = Mất tín hiệu)
+          const hasVfdStatusBit = hasValidVal(values, 18);
+          if (hasVfdStatusBit) {
+            vfdFaultBit = getVal(values, 18, 0) !== 1;
+            setModbusBadge(
+              vfdModbusBadge,
+              vfdFaultBit ? 'offline' : 'online',
+              vfdFaultBit ? 'Modbus: Mất tín hiệu' : 'Modbus: Kết nối tốt'
+            );
           } else {
-            setModbusBadge(vfdModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
+            vfdFaultBit = false;
+            const vfdHasData = hasValidVal(values, 19) || hasValidVal(values, 8) || hasValidVal(values, 9) || hasValidVal(values, 10) || hasValidVal(values, 11);
+            const vfdTempInvalid = hasValidVal(values, 19) && latestData.vfdTemp <= 0;
+            const vfdSig = getStamp(values, [8, 9, 10, 11, 19]);
+            if (vfdSig !== prevVfdSig) {
+              prevVfdSig = vfdSig;
+              lastVfdChangeAt = now;
+            }
+            const vfdActive = (hasValidVal(values, 19) && latestData.vfdTemp > 0) || latestData.vfdHz > 0.5 || latestData.motorRpm > 10 || latestData.vfdI > 0.1;
+            const vfdFrozen = vfdActive && (now - lastVfdChangeAt > FROZEN_VFD_MS);
+            if (vfdHasData && !vfdTempInvalid && !vfdFrozen) {
+              setModbusBadge(vfdModbusBadge, 'online', 'Modbus: Kết nối tốt');
+            } else {
+              setModbusBadge(vfdModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
+            }
           }
 
           const sw1 = getVal(values, 12, 0);
@@ -1182,6 +1213,7 @@
       latestData.motorRpm = targetRpm > 0 ? Math.min(1390, Math.max(0, targetRpm + (Math.random() - 0.5) * 12)) : 0;
       latestData.vfdI = latestData.pzemI * 0.95;
       latestData.vfdV = (targetHz / 50) * 380;
+      latestData.vfdTemp = 38.5 + (targetHz / 50) * 6.0 + (Math.random() - 0.5) * 0.8;
 
       setRelayUI(1, targetHz > 0, 'Đang chạy', 'Đang dừng');
       setRelayUI(2, true, 'Biến tần BẬT', 'Biến tần TẮT');
