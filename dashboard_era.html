@@ -722,16 +722,22 @@
     // =========================================================
     // 2. BIỂU ĐỒ THỜI GIAN THỰC (HIGHCHARTS SPLINE)
     // =========================================================
+    Highcharts.setOptions({ time: { useUTC: false } });
+
     const realtimeChart = Highcharts.chart('realtimeChart', {
       chart: { type: 'spline', backgroundColor: 'transparent' },
       title: { text: null },
       credits: { enabled: false },
-      xAxis: { type: 'category', labels: { style: { fontSize: '11px' } } },
+      xAxis: {
+        type: 'datetime',
+        tickPixelInterval: 90,
+        labels: { format: '{value:%H:%M:%S}', style: { fontSize: '11px' } }
+      },
       yAxis: [
         { title: { text: 'Tốc độ (RPM) / Công suất (W)' }, min: 0 },
         { title: { text: 'Tần số (Hz) / Dòng (A)' }, opposite: true, min: 0 }
       ],
-      tooltip: { shared: true },
+      tooltip: { shared: true, xDateFormat: '%H:%M:%S' },
       series: [
         { name: 'Tốc độ (RPM)', data: [], color: '#ea580c', yAxis: 0 },
         { name: 'Công suất PZEM (W)', data: [], color: '#dc2626', yAxis: 0 },
@@ -740,13 +746,14 @@
       ]
     });
 
-    function pushChartPoint(timeStr, rpm, power, freq, curr) {
+    function pushChartPoint(rpm, power, freq, curr) {
+      const nowMs = Date.now();
       const maxPoints = 20;
       const shift = realtimeChart.series[0].data.length >= maxPoints;
-      realtimeChart.series[0].addPoint([timeStr, rpm], false, shift);
-      realtimeChart.series[1].addPoint([timeStr, power], false, shift);
-      realtimeChart.series[2].addPoint([timeStr, freq], false, shift);
-      realtimeChart.series[3].addPoint([timeStr, curr], true, shift);
+      realtimeChart.series[0].addPoint([nowMs, Number(rpm.toFixed(0))], false, shift);
+      realtimeChart.series[1].addPoint([nowMs, Number(power.toFixed(1))], false, shift);
+      realtimeChart.series[2].addPoint([nowMs, Number(freq.toFixed(1))], false, shift);
+      realtimeChart.series[3].addPoint([nowMs, Number(curr.toFixed(2))], true, shift);
     }
 
     // =========================================================
@@ -969,8 +976,7 @@
           setRelayUI(4, alarm === 1, 'CÓ CẢNH BÁO!', 'Bình thường', true);
 
           renderAllData();
-          const tShort = new Date().toLocaleTimeString('vi-VN', { hour12: false });
-          pushChartPoint(tShort, latestData.motorRpm, latestData.pzemP, latestData.vfdHz, latestData.pzemI);
+          pushChartPoint(latestData.motorRpm, latestData.pzemP, latestData.vfdHz, latestData.pzemI);
           appendLogRow();
         }
       });
@@ -1068,8 +1074,7 @@
       setRelayUI(1, targetHz > 0, 'Đang chạy', 'Đang dừng');
       setRelayUI(2, true, 'Biến tần BẬT', 'Biến tần TẮT');
       renderAllData();
-      const tShort = new Date().toLocaleTimeString('vi-VN', { hour12: false });
-      pushChartPoint(tShort, Number(latestData.motorRpm.toFixed(0)), Number(latestData.pzemP.toFixed(1)), latestData.vfdHz, Number(latestData.pzemI.toFixed(2)));
+      pushChartPoint(latestData.motorRpm, latestData.pzemP, latestData.vfdHz, latestData.pzemI);
       appendLogRow();
     }
 
