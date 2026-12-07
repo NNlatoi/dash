@@ -934,11 +934,16 @@
     const es35ModbusBadge = document.getElementById('es35ModbusBadge');
     const vfdModbusBadge = document.getElementById('vfdModbusBadge');
 
-    const MODBUS_TIMEOUT_MS = 15000;
+    const MODBUS_TIMEOUT_MS = 15000;      // 15s không có gói tin mới từ E-Ra
+    const FROZEN_ES35_MS = 45000;       // 45s nhiệt độ & độ ẩm ES35-SW đứng im không đổi
+    const FROZEN_VFD_MS = 20000;        // 20s thông số VFC3610 đứng im khi đang chạy
     let eraConfigured = false;
     let eraConfiguredAt = 0;
-    let lastEs35Seen = 0;
-    let lastVfdSeen = 0;
+    let lastOnValuesAt = 0;
+    let lastEs35ChangeAt = 0;
+    let lastVfdChangeAt = 0;
+    let prevEs35Sig = null;
+    let prevVfdSig = null;
     let es35FaultBit = false;
     let vfdFaultBit = false;
 
@@ -964,19 +969,29 @@
       return isNaN(v) ? fallback : v;
     }
 
+    function getStamp(values, indices) {
+      return indices.map(idx => {
+        const cfg = rtConfigs[idx];
+        if (!cfg || !values || !values[cfg.id]) return 'x';
+        const item = values[cfg.id];
+        return `${item.value}|${item.updated_at || item.timestamp || ''}`;
+      }).join(';');
+    }
+
     function checkModbusWatchdog() {
       if (demoTimer || !eraConfigured) return;
       const now = Date.now();
+      const noPacket = (lastOnValuesAt === 0 && now - eraConfiguredAt > MODBUS_TIMEOUT_MS) ||
+                       (lastOnValuesAt > 0 && now - lastOnValuesAt > MODBUS_TIMEOUT_MS);
 
-      const es35Timeout = (lastEs35Seen === 0 && now - eraConfiguredAt > MODBUS_TIMEOUT_MS) ||
-                          (lastEs35Seen > 0 && now - lastEs35Seen > MODBUS_TIMEOUT_MS);
-      if (es35FaultBit || es35Timeout) {
+      const es35Frozen = lastEs35ChangeAt > 0 && (now - lastEs35ChangeAt > FROZEN_ES35_MS);
+      if (es35FaultBit || noPacket || es35Frozen) {
         setModbusBadge(es35ModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
       }
 
-      const vfdTimeout = (lastVfdSeen === 0 && now - eraConfiguredAt > MODBUS_TIMEOUT_MS) ||
-                         (lastVfdSeen > 0 && now - lastVfdSeen > MODBUS_TIMEOUT_MS);
-      if (vfdFaultBit || vfdTimeout) {
+      const vfdRunning = latestData.vfdHz > 0.5 || latestData.motorRpm > 10 || latestData.vfdI > 0.1;
+      const vfdFrozen = vfdRunning && lastVfdChangeAt > 0 && (now - lastVfdChangeAt > FROZEN_VFD_MS);
+      if (vfdFaultBit || noPacket || vfdFrozen) {
         setModbusBadge(vfdModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
         const stateEl = document.getElementById('motorStateText');
         stateEl.textContent = 'MẤT TÍN HIỆU MODBUS';
@@ -1010,6 +1025,8 @@
 
         onValues: (values) => {
           if (demoTimer) return; // Không ghi đè nếu người dùng đang bật chế độ mô phỏng
+          const now = Date.now();
+          lastOnValuesAt = now;
 
           latestData.pzemV = getVal(values, 0, latestData.pzemV);
           latestData.pzemI = getVal(values, 1, latestData.pzemI);
@@ -1018,29 +1035,42 @@
           latestData.pzemHz = getVal(values, 4, latestData.pzemHz);
           latestData.pzemPf = getVal(values, 5, latestData.pzemPf);
 
-          es35FaultBit = getVal(values, 17, 0) === 1;
-          if ((hasValidVal(values, 6) || hasValidVal(values, 7)) && !es35FaultBit) {
-            lastEs35Seen = Date.now();
-            setModbusBadge(es35ModbusBadge, 'online', 'Modbus: Kết nối tốt');
-          } else if (es35FaultBit) {
-            setModbusBadge(es35ModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
-          }
-
           latestData.temp = getVal(values, 6, latestData.temp);
           latestData.hum = getVal(values, 7, latestData.hum);
 
-          vfdFaultBit = getVal(values, 18, 0) === 1;
-          if ((hasValidVal(values, 8) || hasValidVal(values, 9) || hasValidVal(values, 10) || hasValidVal(values, 11)) && !vfdFaultBit) {
-            lastVfdSeen = Date.now();
-            setModbusBadge(vfdModbusBadge, 'online', 'Modbus: Kết nối tốt');
-          } else if (vfdFaultBit) {
-            setModbusBadge(vfdModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
+          es35FaultBit = getVal(values, 17, 0) === 1;
+          const es35HasData = hasValidVal(values, 6) || hasValidVal(values, 7);
+          const es35InvalidZero = latestData.temp === 0 && latestData.hum === 0;
+          const es35Sig = getStamp(values, [6, 7]);
+          if (es35Sig !== prevEs35Sig) {
+            prevEs35Sig = es35Sig;
+            lastEs35ChangeAt = now;
+          }
+          if (es35HasData && !es35InvalidZero && !es35FaultBit && (now - lastEs35ChangeAt <= FROZEN_ES35_MS)) {
+            setModbusBadge(es35ModbusBadge, 'online', 'Modbus: Kết nối tốt');
+          } else {
+            setModbusBadge(es35ModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
           }
 
           latestData.vfdHz = getVal(values, 8, latestData.vfdHz);
           latestData.motorRpm = getVal(values, 9, latestData.motorRpm);
           latestData.vfdI = getVal(values, 10, latestData.vfdI);
           latestData.vfdV = getVal(values, 11, latestData.vfdV);
+
+          vfdFaultBit = getVal(values, 18, 0) === 1;
+          const vfdHasData = hasValidVal(values, 8) || hasValidVal(values, 9) || hasValidVal(values, 10) || hasValidVal(values, 11);
+          const vfdSig = getStamp(values, [8, 9, 10, 11]);
+          if (vfdSig !== prevVfdSig) {
+            prevVfdSig = vfdSig;
+            lastVfdChangeAt = now;
+          }
+          const vfdRunning = latestData.vfdHz > 0.5 || latestData.motorRpm > 10 || latestData.vfdI > 0.1;
+          const vfdFrozen = vfdRunning && (now - lastVfdChangeAt > FROZEN_VFD_MS);
+          if (vfdHasData && !vfdFaultBit && !vfdFrozen) {
+            setModbusBadge(vfdModbusBadge, 'online', 'Modbus: Kết nối tốt');
+          } else {
+            setModbusBadge(vfdModbusBadge, 'offline', 'Modbus: Mất tín hiệu');
+          }
 
           const sw1 = getVal(values, 12, 0);
           const sw2 = getVal(values, 13, 0);
