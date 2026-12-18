@@ -549,6 +549,9 @@
     .tab-panel{display:none}.tab-panel.active{display:block}
     .live-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:#fff;border:1px solid #dbeafe;border-radius:12px;padding:10px 16px;margin-bottom:12px;font-size:13.5px;color:#4b5563}
     .live-strip b{color:#1E40AF;font-size:15px;margin-right:8px}
+    .vfd-run-bar{display:flex;gap:16px;flex:1;max-width:560px}
+    .vfd-run-bar .btn-pill{flex:1 1 0;min-height:56px;font-size:20px;font-weight:700;letter-spacing:.5px}
+    #btnSendFreq,#btnSendRpm{min-width:132px}
   </style>
 </head>
 
@@ -786,8 +789,6 @@
         <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; flex:1; max-width:560px;">
           <input type="range" id="freqSlider" min="0" max="50" step="0.5" value="25" style="flex:1; min-width:150px; cursor:pointer;">
           <button id="btnSendFreq" class="btn-pill btn-primary-pill">Gửi tần số</button>
-          <button id="btnRunFreq" class="btn-pill btn-on">Run</button>
-          <button id="btnStopFreq" class="btn-pill btn-off">Stop</button>
         </div>
       </div>
 
@@ -801,8 +802,19 @@
         <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; flex:1; max-width:560px;">
           <input type="range" id="rpmSlider" min="0" max="1390" step="10" value="700" style="flex:1; min-width:150px; cursor:pointer;">
           <button id="btnSendRpm" class="btn-pill btn-primary-pill" style="background:#ea580c; border-color:#ea580c;">Gửi tốc độ</button>
-          <button id="btnRunRpm" class="btn-pill btn-on">Run</button>
-          <button id="btnStopRpm" class="btn-pill btn-off">Stop</button>
+        </div>
+      </div>
+
+      <hr style="border:0; border-top:1px solid #e5e7eb; margin:0;">
+
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px;">
+        <div>
+          <strong style="color:#1E40AF;">▶ Chạy / Dừng biến tần</strong>
+          <div style="font-size:12.5px; color:#6b7280; margin-top:2px;"><span id="hintFreq">Chạy theo tần số đã đặt</span><span id="hintRpm" style="display:none;">Chạy theo tốc độ đã đặt</span></div>
+        </div>
+        <div class="vfd-run-bar">
+          <button id="btnRunVfd" class="btn-pill btn-on">Run</button>
+          <button id="btnStopVfd" class="btn-pill btn-off">Stop</button>
         </div>
       </div>
     </div>
@@ -906,7 +918,7 @@
         <li><strong>[7], [8]</strong>: Chạy / Dừng Switch 4 — <strong>[9], [10]</strong>: Chạy / Dừng Switch 5</li>
         <li><strong>[11], [12]</strong>: Bật / Tắt Điều khiển Biến tần (tag <code>SpeedBalance_Cmd</code>) — <strong>[13], [14]</strong>: Bật / Tắt còi báo</li>
         <li><strong>[15]</strong>: Ghi tần số đặt (gửi Hz × 10: 0–500) — <strong>[16]</strong>: Ghi tốc độ đặt (0–1390 RPM)</li>
-        <li><strong>[17], [18]</strong>: Chạy / Dừng biến tần, dùng cho Run/Stop theo tần số và theo tốc độ (đề xuất ghi <code>HR27</code>: 0 = idle, 1 = Run, 2 = Stop). Nếu chưa cấu hình [17]/[18], V6 tự dùng [1]/[2] như V5.</li>
+        <li><strong>[17], [18]</strong>: Chạy / Dừng biến tần, dùng cho cặp nút Run/Stop biến tần chung; Run gửi trước setpoint của chế độ đang chọn, tần số hoặc tốc độ (đề xuất ghi <code>HR27</code>: 0 = idle, 1 = Run, 2 = Stop). Nếu chưa cấu hình [17]/[18], V6 tự dùng [1]/[2] như V5.</li>
       </ul>
     </details>
 </section>
@@ -1509,29 +1521,6 @@
       }
     });
 
-    document.getElementById('btnRunFreq').addEventListener('click', () => {
-      const val = parseFloat(document.getElementById('freqSlider').value);
-      safeTrigger(15, Math.round(val * 10));
-      safeTrigger(17, null, 1); // Run biến tần; chưa cấu hình [17] thì dùng [1] như V5
-      setRunModeUI('freq');
-      if (demoTimer) {
-        demoRunning = true;
-        latestData.vfdHz = val;
-        latestData.motorRpm = (val / 50) * 1390;
-        renderAllData();
-      }
-    });
-
-    document.getElementById('btnStopFreq').addEventListener('click', () => {
-      safeTrigger(18, null, 2); // Stop biến tần; chưa cấu hình [18] thì dùng [2] như V5
-      if (demoTimer) {
-        demoRunning = false;
-        latestData.vfdHz = 0;
-        latestData.motorRpm = 0;
-        renderAllData();
-      }
-    });
-
     document.getElementById('btnSendRpm').addEventListener('click', () => {
       const rpm = parseFloat(document.getElementById('rpmSlider').value);
       safeTrigger(16, rpm);
@@ -1543,21 +1532,44 @@
       }
     });
 
-    document.getElementById('btnRunRpm').addEventListener('click', () => {
-      const rpm = parseFloat(document.getElementById('rpmSlider').value);
-      safeTrigger(16, rpm);
-      safeTrigger(17, null, 1); // Run biến tần; chưa cấu hình [17] thì dùng [1] như V5
-      setRunModeUI('speed');
-      if (demoTimer) {
-        demoRunning = true;
-        latestData.motorRpm = rpm;
-        latestData.vfdHz = (rpm / 1390) * 50;
-        renderAllData();
+    let vfdMode = 'freq';
+    const setVfdMode = (m) => {
+      vfdMode = m;
+      document.getElementById('hintFreq').style.display = m === 'freq' ? '' : 'none';
+      document.getElementById('hintRpm').style.display = m === 'speed' ? '' : 'none';
+    };
+    ['btnSendFreq', 'freqSlider'].forEach((id) => document.getElementById(id).addEventListener(id === 'freqSlider' ? 'input' : 'click', () => setVfdMode('freq')));
+    ['btnSendRpm', 'rpmSlider'].forEach((id) => document.getElementById(id).addEventListener(id === 'rpmSlider' ? 'input' : 'click', () => setVfdMode('speed')));
+
+    // Run/Stop biến tần dùng chung: Run gửi setpoint của chế độ đang chọn rồi mới gửi Run [17]
+    document.getElementById('btnRunVfd').addEventListener('click', () => {
+      if (vfdMode === 'speed') {
+        const rpm = parseFloat(document.getElementById('rpmSlider').value);
+        safeTrigger(16, rpm);
+        safeTrigger(17, null, 1); // chưa cấu hình [17] thì dùng [1] như V5
+        setRunModeUI('speed');
+        if (demoTimer) {
+          demoRunning = true;
+          latestData.motorRpm = rpm;
+          latestData.vfdHz = (rpm / 1390) * 50;
+          renderAllData();
+        }
+      } else {
+        const val = parseFloat(document.getElementById('freqSlider').value);
+        safeTrigger(15, Math.round(val * 10));
+        safeTrigger(17, null, 1);
+        setRunModeUI('freq');
+        if (demoTimer) {
+          demoRunning = true;
+          latestData.vfdHz = val;
+          latestData.motorRpm = (val / 50) * 1390;
+          renderAllData();
+        }
       }
     });
 
-    document.getElementById('btnStopRpm').addEventListener('click', () => {
-      safeTrigger(18, null, 2); // Stop biến tần; chưa cấu hình [18] thì dùng [2] như V5
+    document.getElementById('btnStopVfd').addEventListener('click', () => {
+      safeTrigger(18, null, 2); // chưa cấu hình [18] thì dùng [2] như V5
       if (demoTimer) {
         demoRunning = false;
         latestData.vfdHz = 0;
@@ -1685,7 +1697,7 @@
   </script>
   <script>
   // ===== V6: ngôn ngữ Việt/Anh + chuyển tab (không đụng tới logic E-Ra/PLC ở trên) =====
-  const I18N_EN = {"TRƯỜNG ĐẠI HỌC THỦ DẦU MỘT — VIỆN KỸ THUẬT CÔNG NGHỆ": "THU DAU MOT UNIVERSITY — INSTITUTE OF ENGINEERING AND TECHNOLOGY", "THIẾT KẾ VÀ TRIỂN KHAI HỆ THỐNG ĐIỀU KHIỂN, GIÁM SÁT ĐỘNG CƠ DỰA TRÊN PLC TÍCH HỢP MODBUS RTU/TCP VÀ NỀN TẢNG IOT ERA EOH": "DESIGN AND IMPLEMENTATION OF A PLC-BASED MOTOR CONTROL AND MONITORING SYSTEM INTEGRATING MODBUS RTU/TCP AND THE ERA EOH IOT PLATFORM", "GVHD:": "Supervisor:", "SVTH:": "Student:", "MSSV:": "Student ID:", "TS. Ngô Sỹ": "Dr. Ngô Sỹ", "Giám Sát & Điều Khiển Động Cơ PLC - E-Ra IoT V6": "PLC Motor Monitoring & Control - E-Ra IoT V6", "Đang kết nối E-Ra...": "Connecting to E-Ra...", "Đã nhận cấu hình E-Ra": "E-Ra configuration received", "Không tải được E-Ra SDK": "Could not load E-Ra SDK", "Đang chờ E-Ra...": "Waiting for E-Ra...", "Chế độ Mô phỏng": "Simulation mode", "Mô phỏng: TẮT": "Simulation: OFF", "Mô phỏng: BẬT": "Simulation: ON", "Xuất Excel": "Export Excel", "Bật/tắt dữ liệu mô phỏng khi test offline": "Toggle simulated data for offline testing", "Xuất dữ liệu giám sát ra file Excel (.csv)": "Export monitoring data to Excel (.csv)", "Tổng quan": "Overview", "Điều khiển": "Control", "Điện năng PZEM": "PZEM Power", "Biểu đồ & Dữ liệu": "Charts & Data", "Cấu hình": "Config", "Trạng thái": "Status", "Tần số": "Frequency", "Tốc độ": "Speed", "Biến tần": "Inverter", "Cảm biến môi trường ES35-SW & Trạng thái hệ thống PLC S7-1200": "ES35-SW Environment Sensor & PLC S7-1200 System Status", "🌡️ Cảm biến Nhiệt độ & Độ ẩm (ES35-SW)": "🌡️ Temperature & Humidity Sensor (ES35-SW)", "Modbus: Chờ dữ liệu": "Modbus: Waiting for data", "Modbus: Không nhận dữ liệu PLC": "Modbus: No PLC data received", "Modbus: Chờ dữ liệu PLC": "Modbus: Waiting for PLC data", "Modbus: Kết nối tốt": "Modbus: Connected", "Modbus: PLC báo offline": "Modbus: PLC reports offline", "Modbus: Bit trạng thái sai định dạng": "Modbus: Invalid status bit format", "Modbus: Có dữ liệu": "Modbus: Data received", "Modbus: Dữ liệu cảm biến sai định dạng": "Modbus: Invalid sensor data format", "Modbus: Dữ liệu biến tần sai định dạng": "Modbus: Invalid inverter data format", "Modbus: Mô phỏng (OK)": "Modbus: Simulated (OK)", "Nhiệt độ môi trường": "Ambient temperature", "Độ ẩm không khí": "Air humidity", "⚙️ Động cơ 3 Pha & Biến tần VFC3610": "⚙️ 3-Phase Motor & VFC3610 Inverter", "Trạng thái vận hành": "Operating status", "CHỜ TÍN HIỆU": "WAITING FOR SIGNAL", "Chế độ chạy": "Run mode", "CHẠY THEO TẦN SỐ": "RUN BY FREQUENCY", "CHẠY THEO TỐC ĐỘ": "RUN BY SPEED", "Nhiệt độ biến tần": "Inverter temperature", "Thời gian chạy ĐC": "Motor run time", "MẤT TÍN HIỆU MODBUS": "MODBUS SIGNAL LOST", "CHỜ DỮ LIỆU PLC": "WAITING FOR PLC DATA", "DỮ LIỆU PLC SAI ĐỊNH DẠNG": "INVALID PLC DATA FORMAT", "MẤT XUNG TỐC ĐỘ": "SPEED PULSE LOST", "QUÁ NHIỆT BIẾN TẦN": "INVERTER OVERTEMPERATURE", "CẢNH BÁO QUÁ TẢI": "OVERLOAD WARNING", "ĐANG VẬN HÀNH": "RUNNING", "ĐANG DỪNG": "STOPPED", "Thông số đo năng lượng PZEM-004T (ESP32 Virtual Pin V0 – V6)": "PZEM-004T Energy Measurements (ESP32 Virtual Pin V0 – V6)", "CÔNG SUẤT (V2)": "POWER (V2)", "Công suất tác dụng P": "Active power P", "ĐIỆN NĂNG TIÊU THỤ (V3)": "ENERGY CONSUMED (V3)", "Tổng điện năng tích lũy": "Total accumulated energy", "TẦN SỐ LƯỚI (V4)": "GRID FREQUENCY (V4)", "Tần số nguồn cấp": "Supply frequency", "HỆ SỐ CÔNG SUẤT (V5)": "POWER FACTOR (V5)", "Đồng hồ giám sát Biến tần & Động cơ (PLC S7-1200)": "Inverter & Motor Gauges (PLC S7-1200)", "Đồng hồ giám sát điện năng PZEM-004T": "PZEM-004T Power Gauges", "Điều khiển thiết bị & Cảnh báo qua E-Ra IoT": "Device Control & Alarms via E-Ra IoT", "Động cơ (Switch 1)": "Motor (Switch 1)", "Động cơ (Switch 2)": "Motor (Switch 2)", "Động cơ (Switch 3)": "Motor (Switch 3)", "Động cơ (Switch 4)": "Motor (Switch 4)", "Động cơ (Switch 5)": "Motor (Switch 5)", "Đang dừng": "Stopped", "Đang chạy": "Running", "Chạy": "Run", "Dừng": "Stop", "Điều khiển Biến tần": "Inverter Control", "Tắt": "Off", "Bật": "On", "Đang cân bằng": "Balancing", "Cảnh báo & Còi báo": "Alarm & Buzzer", "Bình thường": "Normal", "Kiểm tra": "Test", "Tắt còi": "Silence buzzer", "CÓ CẢNH BÁO!": "ALARM!", "Nhiệt độ BT: Bình thường (< 45°C)": "Inverter temp: Normal (< 45°C)", "Nhiệt độ BT: Chờ dữ liệu hợp lệ": "Inverter temp: Waiting for valid data", "Xung tốc độ: Bình thường": "Speed pulse: Normal", "Xung tốc độ: Chờ dữ liệu PLC": "Speed pulse: Waiting for PLC data", "CẢNH BÁO: Mất tín hiệu xung tốc độ (= 1)": "WARNING: Speed pulse signal lost (= 1)", "🎛️ Đặt tần số biến tần (10 – 50 Hz):": "🎛️ Set inverter frequency (10 – 50 Hz):", "Gửi tần số": "Send frequency", "⚡ Đặt tốc độ động cơ (0 – 1390 RPM):": "⚡ Set motor speed (0 – 1390 RPM):", "Gửi tốc độ": "Send speed", "Biểu đồ giám sát thông số theo thời gian thực": "Real-time Parameter Chart", "Bảng dữ liệu giám sát & Xuất báo cáo Excel": "Monitoring Data Table & Excel Export", "Hiển thị tối đa 50 mẫu gần nhất để xuất báo cáo Excel (.csv)": "Showing up to the 50 most recent samples for Excel (.csv) export", "Xóa bảng": "Clear table", "Thời gian": "Time", "Nhiệt độ ES35 (°C)": "ES35 Temp (°C)", "Độ ẩm ES35 (%)": "ES35 Humidity (%)", "Áp PZEM (V)": "PZEM Volt (V)", "Dòng PZEM (A)": "PZEM Current (A)", "Công suất (W)": "Power (W)", "Điện năng (kWh)": "Energy (kWh)", "Tần số BT (Hz)": "Inverter Freq (Hz)", "Tốc độ (RPM)": "Speed (RPM)", "Áp biến tần (V)": "Inverter Volt (V)", "Dòng biến tần (A)": "Inverter Current (A)", "Nhiệt độ BT (°C)": "Inverter Temp (°C)", "Thời gian chạy": "Run time", "📌 Hướng dẫn gắn Datastream & Action trên E-Ra EOH Iframe Widget": "📌 Datastream & Action mapping guide for E-Ra EOH Iframe Widget (details in Vietnamese)", "Điện Áp PZEM (V0)": "PZEM Voltage (V0)", "Dòng Điện PZEM (V1)": "PZEM Current (V1)", "Tần Số Biến Tần": "Inverter Frequency", "Tốc Độ Động Cơ": "Motor Speed", "Dòng Điện Biến Tần": "Inverter Current", "Điện Áp Biến Tần": "Inverter Voltage", "Tốc độ (RPM) / Công suất (W)": "Speed (RPM) / Power (W)", "Tần số (Hz) / Dòng (A)": "Frequency (Hz) / Current (A)", "Công suất PZEM (W)": "PZEM Power (W)", "Tần số Biến tần (Hz)": "Inverter Frequency (Hz)", "Chưa có dữ liệu để xuất! Hãy kết nối E-Ra hoặc bật chế độ Mô phỏng.": "No data to export! Connect to E-Ra or enable Simulation mode."};
+  const I18N_EN = {"TRƯỜNG ĐẠI HỌC THỦ DẦU MỘT — VIỆN KỸ THUẬT CÔNG NGHỆ": "THU DAU MOT UNIVERSITY — INSTITUTE OF ENGINEERING AND TECHNOLOGY", "THIẾT KẾ VÀ TRIỂN KHAI HỆ THỐNG ĐIỀU KHIỂN, GIÁM SÁT ĐỘNG CƠ DỰA TRÊN PLC TÍCH HỢP MODBUS RTU/TCP VÀ NỀN TẢNG IOT ERA EOH": "DESIGN AND IMPLEMENTATION OF A PLC-BASED MOTOR CONTROL AND MONITORING SYSTEM INTEGRATING MODBUS RTU/TCP AND THE ERA EOH IOT PLATFORM", "GVHD:": "Supervisor:", "SVTH:": "Student:", "MSSV:": "Student ID:", "TS. Ngô Sỹ": "Dr. Ngô Sỹ", "Giám Sát & Điều Khiển Động Cơ PLC - E-Ra IoT V6": "PLC Motor Monitoring & Control - E-Ra IoT V6", "Đang kết nối E-Ra...": "Connecting to E-Ra...", "Đã nhận cấu hình E-Ra": "E-Ra configuration received", "Không tải được E-Ra SDK": "Could not load E-Ra SDK", "Đang chờ E-Ra...": "Waiting for E-Ra...", "Chế độ Mô phỏng": "Simulation mode", "Mô phỏng: TẮT": "Simulation: OFF", "Mô phỏng: BẬT": "Simulation: ON", "Xuất Excel": "Export Excel", "Bật/tắt dữ liệu mô phỏng khi test offline": "Toggle simulated data for offline testing", "Xuất dữ liệu giám sát ra file Excel (.csv)": "Export monitoring data to Excel (.csv)", "Tổng quan": "Overview", "Điều khiển": "Control", "Điện năng PZEM": "PZEM Power", "Biểu đồ & Dữ liệu": "Charts & Data", "Cấu hình": "Config", "Trạng thái": "Status", "Tần số": "Frequency", "Tốc độ": "Speed", "Biến tần": "Inverter", "Cảm biến môi trường ES35-SW & Trạng thái hệ thống PLC S7-1200": "ES35-SW Environment Sensor & PLC S7-1200 System Status", "🌡️ Cảm biến Nhiệt độ & Độ ẩm (ES35-SW)": "🌡️ Temperature & Humidity Sensor (ES35-SW)", "Modbus: Chờ dữ liệu": "Modbus: Waiting for data", "Modbus: Không nhận dữ liệu PLC": "Modbus: No PLC data received", "Modbus: Chờ dữ liệu PLC": "Modbus: Waiting for PLC data", "Modbus: Kết nối tốt": "Modbus: Connected", "Modbus: PLC báo offline": "Modbus: PLC reports offline", "Modbus: Bit trạng thái sai định dạng": "Modbus: Invalid status bit format", "Modbus: Có dữ liệu": "Modbus: Data received", "Modbus: Dữ liệu cảm biến sai định dạng": "Modbus: Invalid sensor data format", "Modbus: Dữ liệu biến tần sai định dạng": "Modbus: Invalid inverter data format", "Modbus: Mô phỏng (OK)": "Modbus: Simulated (OK)", "Nhiệt độ môi trường": "Ambient temperature", "Độ ẩm không khí": "Air humidity", "⚙️ Động cơ 3 Pha & Biến tần VFC3610": "⚙️ 3-Phase Motor & VFC3610 Inverter", "Trạng thái vận hành": "Operating status", "CHỜ TÍN HIỆU": "WAITING FOR SIGNAL", "Chế độ chạy": "Run mode", "CHẠY THEO TẦN SỐ": "RUN BY FREQUENCY", "CHẠY THEO TỐC ĐỘ": "RUN BY SPEED", "Nhiệt độ biến tần": "Inverter temperature", "Thời gian chạy ĐC": "Motor run time", "MẤT TÍN HIỆU MODBUS": "MODBUS SIGNAL LOST", "CHỜ DỮ LIỆU PLC": "WAITING FOR PLC DATA", "DỮ LIỆU PLC SAI ĐỊNH DẠNG": "INVALID PLC DATA FORMAT", "MẤT XUNG TỐC ĐỘ": "SPEED PULSE LOST", "QUÁ NHIỆT BIẾN TẦN": "INVERTER OVERTEMPERATURE", "CẢNH BÁO QUÁ TẢI": "OVERLOAD WARNING", "ĐANG VẬN HÀNH": "RUNNING", "ĐANG DỪNG": "STOPPED", "Thông số đo năng lượng PZEM-004T (ESP32 Virtual Pin V0 – V6)": "PZEM-004T Energy Measurements (ESP32 Virtual Pin V0 – V6)", "CÔNG SUẤT (V2)": "POWER (V2)", "Công suất tác dụng P": "Active power P", "ĐIỆN NĂNG TIÊU THỤ (V3)": "ENERGY CONSUMED (V3)", "Tổng điện năng tích lũy": "Total accumulated energy", "TẦN SỐ LƯỚI (V4)": "GRID FREQUENCY (V4)", "Tần số nguồn cấp": "Supply frequency", "HỆ SỐ CÔNG SUẤT (V5)": "POWER FACTOR (V5)", "Đồng hồ giám sát Biến tần & Động cơ (PLC S7-1200)": "Inverter & Motor Gauges (PLC S7-1200)", "Đồng hồ giám sát điện năng PZEM-004T": "PZEM-004T Power Gauges", "Điều khiển thiết bị & Cảnh báo qua E-Ra IoT": "Device Control & Alarms via E-Ra IoT", "Động cơ (Switch 1)": "Motor (Switch 1)", "Động cơ (Switch 2)": "Motor (Switch 2)", "Động cơ (Switch 3)": "Motor (Switch 3)", "Động cơ (Switch 4)": "Motor (Switch 4)", "Động cơ (Switch 5)": "Motor (Switch 5)", "Đang dừng": "Stopped", "Đang chạy": "Running", "Chạy": "Run", "Dừng": "Stop", "Điều khiển Biến tần": "Inverter Control", "Tắt": "Off", "Bật": "On", "Đang cân bằng": "Balancing", "Cảnh báo & Còi báo": "Alarm & Buzzer", "Bình thường": "Normal", "Kiểm tra": "Test", "Tắt còi": "Silence buzzer", "CÓ CẢNH BÁO!": "ALARM!", "Nhiệt độ BT: Bình thường (< 45°C)": "Inverter temp: Normal (< 45°C)", "Nhiệt độ BT: Chờ dữ liệu hợp lệ": "Inverter temp: Waiting for valid data", "Xung tốc độ: Bình thường": "Speed pulse: Normal", "Xung tốc độ: Chờ dữ liệu PLC": "Speed pulse: Waiting for PLC data", "CẢNH BÁO: Mất tín hiệu xung tốc độ (= 1)": "WARNING: Speed pulse signal lost (= 1)", "🎛️ Đặt tần số biến tần (10 – 50 Hz):": "🎛️ Set inverter frequency (10 – 50 Hz):", "Gửi tần số": "Send frequency", "⚡ Đặt tốc độ động cơ (0 – 1390 RPM):": "⚡ Set motor speed (0 – 1390 RPM):", "Gửi tốc độ": "Send speed", "Biểu đồ giám sát thông số theo thời gian thực": "Real-time Parameter Chart", "Bảng dữ liệu giám sát & Xuất báo cáo Excel": "Monitoring Data Table & Excel Export", "Hiển thị tối đa 50 mẫu gần nhất để xuất báo cáo Excel (.csv)": "Showing up to the 50 most recent samples for Excel (.csv) export", "Xóa bảng": "Clear table", "Thời gian": "Time", "Nhiệt độ ES35 (°C)": "ES35 Temp (°C)", "Độ ẩm ES35 (%)": "ES35 Humidity (%)", "Áp PZEM (V)": "PZEM Volt (V)", "Dòng PZEM (A)": "PZEM Current (A)", "Công suất (W)": "Power (W)", "Điện năng (kWh)": "Energy (kWh)", "Tần số BT (Hz)": "Inverter Freq (Hz)", "Tốc độ (RPM)": "Speed (RPM)", "Áp biến tần (V)": "Inverter Volt (V)", "Dòng biến tần (A)": "Inverter Current (A)", "Nhiệt độ BT (°C)": "Inverter Temp (°C)", "Thời gian chạy": "Run time", "📌 Hướng dẫn gắn Datastream & Action trên E-Ra EOH Iframe Widget": "📌 Datastream & Action mapping guide for E-Ra EOH Iframe Widget (details in Vietnamese)", "▶ Chạy / Dừng biến tần": "▶ Inverter Run / Stop", "Chạy theo tần số đã đặt": "Runs at the set frequency", "Chạy theo tốc độ đã đặt": "Runs at the set speed", "Điện Áp PZEM (V0)": "PZEM Voltage (V0)", "Dòng Điện PZEM (V1)": "PZEM Current (V1)", "Tần Số Biến Tần": "Inverter Frequency", "Tốc Độ Động Cơ": "Motor Speed", "Dòng Điện Biến Tần": "Inverter Current", "Điện Áp Biến Tần": "Inverter Voltage", "Tốc độ (RPM) / Công suất (W)": "Speed (RPM) / Power (W)", "Tần số (Hz) / Dòng (A)": "Frequency (Hz) / Current (A)", "Công suất PZEM (W)": "PZEM Power (W)", "Tần số Biến tần (Hz)": "Inverter Frequency (Hz)", "Chưa có dữ liệu để xuất! Hãy kết nối E-Ra hoặc bật chế độ Mô phỏng.": "No data to export! Connect to E-Ra or enable Simulation mode."};
   let LANG = 'vi';
   try { LANG = localStorage.getItem('dashLang') === 'en' ? 'en' : 'vi'; } catch (e) {}
   const T = (k) => I18N_EN[k] || (/^CẢNH BÁO: Quá nhiệt biến tần \((.+)°C ≥ 45°C\)$/.test(k)
