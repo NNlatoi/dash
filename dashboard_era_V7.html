@@ -1,5 +1,6 @@
 <!doctype html>
 <!-- Dashboard V7 (based on V6): no Run/Stop fallback onto Switch 1, confirm dialogs, unknown relay state, PZEM validation + watchdog, stale-data reset, fixed-rate log/chart sampling. -->
+<!-- 25/12/2026: ô nhập tần số/tốc độ; gửi giá trị đặt qua tham số data của SDK; đổi chế độ bằng HR19 = 0; thêm tốc độ encoder (HR17 = encoder x 2 + bit mất xung). -->
 <html lang="vi" class="light-style layout-menu-fixed layout-compact" dir="ltr">
 
 <head>
@@ -561,6 +562,10 @@
     .vfd-run-bar{display:flex;gap:16px;flex:1;max-width:560px}
     .vfd-run-bar .btn-pill{flex:1 1 0;min-height:56px;font-size:20px;font-weight:700;letter-spacing:.5px}
     #btnSendFreq,#btnSendRpm{min-width:132px}
+    .num-box{display:inline-flex;align-items:center;gap:6px;font-weight:700;color:#4b5563;font-size:14px}
+    .num-box input{width:92px;height:38px;padding:0 8px;border:1.5px solid #cbd5e1;border-radius:10px;font:inherit;font-size:17px;font-weight:700;text-align:right;background:#fff}
+    .num-box input:focus{outline:none;border-color:#007bff;box-shadow:0 0 0 3px rgba(0,123,255,.15)}
+    .num-box input.bad{border-color:#dc2626;background:#fef2f2}
   </style>
 </head>
 
@@ -687,16 +692,17 @@
     </div>
 
 <div class="section-title">Đồng hồ giám sát Biến tần & Động cơ (PLC S7-1200)</div>
-<div class="gauge-row" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr))">
+<div class="gauge-row" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">
       <div class="gauge-card"><div id="gaugeVfdFreq" class="gauge-box"></div></div>
       <div class="gauge-card"><div id="gaugeMotorRpm" class="gauge-box"></div></div>
+      <div class="gauge-card"><div id="gaugeEncRpm" class="gauge-box"></div></div>
       <div class="gauge-card"><div id="gaugeVfdCurr" class="gauge-box"></div></div>
       <div class="gauge-card"><div id="gaugeVfdVolt" class="gauge-box"></div></div>
 </div>
 </section>
 
 <section id="tab-control" class="tab-panel">
-<div class="live-strip"><span>Trạng thái</span><b id="lsState">--</b><span>Tần số</span><b id="lsHz">--</b><span>Tốc độ</span><b id="lsRpm">--</b></div>
+<div class="live-strip"><span>Trạng thái</span><b id="lsState">--</b><span>Tần số</span><b id="lsHz">--</b><span>Tốc độ</span><b id="lsRpm">--</b><span>Encoder</span><b id="lsEnc">--</b></div>
     <!-- Section 4: Điều khiển & Cảnh báo (Relay / Nút nhấn IoT) -->
     <div class="section-title">Điều khiển thiết bị & Cảnh báo qua E-Ra IoT</div>
     <div class="relay-row-5">
@@ -809,10 +815,10 @@
       <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px;">
         <div>
           <strong style="color:#1E40AF;">🎛️ Đặt tần số biến tần (10 – 50 Hz):</strong>
-          <span id="setFreqLabel" style="font-weight:700; color:#dc2626; margin-left:8px;">25.0 Hz</span>
         </div>
-        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; flex:1; max-width:560px;">
-          <input type="range" id="freqSlider" min="10" max="50" step="0.5" value="25" style="flex:1; min-width:150px; cursor:pointer;">
+        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; flex:1; max-width:620px;">
+          <input type="range" id="freqSlider" min="10" max="50" step="0.1" value="25" aria-label="Tần số đặt" style="flex:1; min-width:150px; cursor:pointer;">
+          <span class="num-box"><input type="number" id="freqInput" inputmode="decimal" min="10" max="50" step="0.1" value="25.0" aria-label="Tần số đặt" style="color:#dc2626;"><span>Hz</span></span>
           <button id="btnSendFreq" class="btn-pill btn-primary-pill">Gửi tần số</button>
         </div>
       </div>
@@ -821,11 +827,11 @@
 
       <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px;">
         <div>
-          <strong style="color:#1E40AF;">⚡ Đặt tốc độ động cơ (0 – 1390 RPM):</strong>
-          <span id="setRpmLabel" style="font-weight:700; color:#ea580c; margin-left:8px;">700 RPM</span>
+          <strong style="color:#1E40AF;">⚡ Đặt tốc độ động cơ (300 – 1390 RPM):</strong>
         </div>
-        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; flex:1; max-width:560px;">
-          <input type="range" id="rpmSlider" min="0" max="1390" step="10" value="700" style="flex:1; min-width:150px; cursor:pointer;">
+        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; flex:1; max-width:620px;">
+          <input type="range" id="rpmSlider" min="300" max="1390" step="1" value="700" aria-label="Tốc độ đặt" style="flex:1; min-width:150px; cursor:pointer;">
+          <span class="num-box"><input type="number" id="rpmInput" inputmode="numeric" min="300" max="1390" step="1" value="700" aria-label="Tốc độ đặt" style="color:#ea580c;"><span>RPM</span></span>
           <button id="btnSendRpm" class="btn-pill btn-primary-pill" style="background:#ea580c; border-color:#ea580c;">Gửi tốc độ</button>
         </div>
       </div>
@@ -910,6 +916,7 @@
               <th>Cos φ</th>
               <th>Tần số Biến tần (Hz)</th>
               <th>Tốc độ (RPM)</th>
+              <th>Encoder (RPM)</th>
               <th>Áp biến tần (V)</th>
               <th>Dòng biến tần (A)</th>
               <th>Nhiệt độ Biến tần (°C)</th>
@@ -935,7 +942,7 @@
         <li><strong>[8]</strong>: Tần số biến tần (Hz) — <strong>[9]</strong>: Tốc độ động cơ (RPM) — <strong>[10]</strong>: Dòng biến tần (A) — <strong>[11]</strong>: Điện áp biến tần (V)</li>
         <li><strong>[12]..[16]</strong>: Trạng thái Động cơ Switch 1, Switch 2, Switch 3, Switch 4, Switch 5 (0/1), theo đúng thứ tự số Switch.</li>
         <li><strong>[17]</strong>: Trạng thái Điều khiển Biến tần (0/1, tag <code>SpeedBalance_State</code>) — <strong>[18]</strong>: Trạng thái Cảnh báo/Còi (0/1) — <strong>[19]</strong>: Chế độ chạy (0: Theo tần số, 1: Theo tốc độ).</li>
-        <li><strong>[20]</strong>: Bit kết nối Modbus ES35-SW (<code>1</code> = Có tín hiệu, <code>0</code> = Mất tín hiệu) — <strong>[21]</strong>: Bit kết nối Modbus VFC3610 (<code>1</code> = Có tín hiệu, <code>0</code> = Mất tín hiệu) — <strong>[22]</strong>: Nhiệt độ biến tần VFC3610 (°C, cảnh báo khi ≥ 45°C) — <strong>[23]</strong>: Bit mất tín hiệu xung tốc độ (<code>1</code> = Mất, <code>0</code> = Bình thường).</li>
+        <li><strong>[20]</strong>: Bit kết nối Modbus ES35-SW (<code>1</code> = Có tín hiệu, <code>0</code> = Mất tín hiệu) — <strong>[21]</strong>: Bit kết nối Modbus VFC3610 (<code>1</code> = Có tín hiệu, <code>0</code> = Mất tín hiệu) — <strong>[22]</strong>: Nhiệt độ biến tần VFC3610 (°C, cảnh báo khi ≥ 45°C) — <strong>[23]</strong>: HR17 = tốc độ encoder (RPM) × 2 + bit mất xung (số lẻ = Mất, số chẵn = Bình thường).</li>
       </ol>
       <p style="margin:4px 0 10px 0;"><strong>Scale PLC INT:</strong> HR0, HR1, HR2, HR4, HR5 và HR16 gửi giá trị thô ×10; V5 tự chia 10. Để scale Datastream E‑Ra ở <code>1.0</code> nhằm tránh chia hai lần. Giá trị ngoài dải hợp lệ sẽ hiện <code>--</code>.</p>
       <p style="margin:4px 0;">Thứ tự <code>actions</code> (19 hành động; nhóm Switch 1–5 liên tục, sau đó cân bằng, còi, setpoint và Run/Stop biến tần):</p>
@@ -944,7 +951,7 @@
         <li><strong>[1], [2]</strong>: Chạy / Dừng Switch 1 (riêng, không còn dùng chung với Run/Stop biến tần) — <strong>[3], [4]</strong>: Chạy / Dừng Switch 2 — <strong>[5], [6]</strong>: Chạy / Dừng Switch 3</li>
         <li><strong>[7], [8]</strong>: Chạy / Dừng Switch 4 — <strong>[9], [10]</strong>: Chạy / Dừng Switch 5</li>
         <li><strong>[11], [12]</strong>: Bật / Tắt Điều khiển Biến tần (tag <code>SpeedBalance_Cmd</code>) — <strong>[13], [14]</strong>: Bật / Tắt còi báo</li>
-        <li><strong>[15]</strong>: Ghi tần số đặt (gửi Hz × 10: 0–500) — <strong>[16]</strong>: Ghi tốc độ đặt (0–1390 RPM)</li>
+        <li><strong>[15]</strong>: Ghi tần số đặt (gửi Hz × 10: 100–500) — <strong>[16]</strong>: Ghi tốc độ đặt (300–1390 RPM; <code>0</code> = chuyển về chế độ tần số)</li>
         <li><strong>[17], [18]</strong>: Chạy / Dừng biến tần, dùng cho cặp nút Run/Stop biến tần chung; Run gửi trước setpoint của chế độ đang chọn, tần số hoặc tốc độ (đề xuất ghi <code>HR27</code>: 0 = idle, 1 = Run, 2 = Stop). V7 KHÔNG còn dùng [1]/[2] làm dự phòng: nếu chưa cấu hình [17]/[18], nút Run/Stop biến tần sẽ báo "chưa cấu hình" và không gửi lệnh (tránh dừng nhầm Switch 1).</li>
       </ul>
     </details>
@@ -994,6 +1001,11 @@
       { from: 1200, to: 1400, color: '#DDDF0D' },
       { from: 1400, to: 1500, color: '#DF5353' }
     ]);
+    const gaugeEncRpm = createGauge('gaugeEncRpm', 'Tốc Độ Encoder', '#0f766e', 1500, 'RPM', [
+      { from: 0, to: 1200, color: '#55BF3B' },
+      { from: 1200, to: 1400, color: '#DDDF0D' },
+      { from: 1400, to: 1500, color: '#DF5353' }
+    ]);
     const gaugeVfdCurr = createGauge('gaugeVfdCurr', 'Dòng Điện Biến Tần', '#0891b2', 20, 'A');
     const gaugeVfdVolt = createGauge('gaugeVfdVolt', 'Điện Áp Biến Tần', '#4f46e5', 400, 'V');
 
@@ -1020,11 +1032,12 @@
         { name: 'Tốc độ (RPM)', data: [], color: '#ea580c', yAxis: 0 },
         { name: 'Công suất PZEM (W)', data: [], color: '#dc2626', yAxis: 0 },
         { name: 'Tần số Biến tần (Hz)', data: [], color: '#7c3aed', yAxis: 1 },
-        { name: 'Dòng PZEM (A)', data: [], color: '#16a34a', yAxis: 1 }
+        { name: 'Dòng PZEM (A)', data: [], color: '#16a34a', yAxis: 1 },
+        { name: 'Tốc độ encoder (RPM)', data: [], color: '#0f766e', dashStyle: 'ShortDash', yAxis: 0 }
       ]
     });
 
-    function pushChartPoint(rpm, power, freq, curr) {
+    function pushChartPoint(rpm, power, freq, curr, enc) {
       const nowMs = Date.now();
       const maxPoints = 20;
       const shift = realtimeChart.series[0].data.length >= maxPoints;
@@ -1032,7 +1045,8 @@
       realtimeChart.series[0].addPoint([nowMs, q(rpm, 0)], false, shift);
       realtimeChart.series[1].addPoint([nowMs, q(power, 1)], false, shift);
       realtimeChart.series[2].addPoint([nowMs, q(freq, 1)], false, shift);
-      realtimeChart.series[3].addPoint([nowMs, q(curr, 2)], true, shift);
+      realtimeChart.series[3].addPoint([nowMs, q(curr, 2)], false, shift);
+      realtimeChart.series[4].addPoint([nowMs, q(enc, 0)], true, shift);
     }
 
     // =========================================================
@@ -1041,17 +1055,17 @@
     const latestData = {
       temp: 0, hum: 0,
       pzemV: 0, pzemI: 0, pzemP: 0, pzemE: 0, pzemHz: 0, pzemPf: 0,
-      vfdHz: 0, motorRpm: 0, vfdI: 0, vfdV: 0, vfdTemp: 0,
+      vfdHz: 0, motorRpm: 0, encRpm: 0, vfdI: 0, vfdV: 0, vfdTemp: 0,
       pulseLossBit: 0
     };
     const dataQuality = {
-      temp: false, hum: false, vfdHz: false, motorRpm: false,
+      temp: false, hum: false, vfdHz: false, motorRpm: false, encRpm: false,
       vfdI: false, vfdV: false, vfdTemp: false, pulseLoss: false,
       pzemV: false, pzemI: false, pzemP: false, pzemE: false, pzemHz: false, pzemPf: false
     };
     const QUALITY_GROUPS = {
       es35: ['temp', 'hum'],
-      vfd: ['vfdHz', 'motorRpm', 'vfdI', 'vfdV', 'vfdTemp', 'pulseLoss'],
+      vfd: ['vfdHz', 'motorRpm', 'encRpm', 'vfdI', 'vfdV', 'vfdTemp', 'pulseLoss'],
       pzem: ['pzemV', 'pzemI', 'pzemP', 'pzemE', 'pzemHz', 'pzemPf']
     };
     const logRows = [];
@@ -1098,6 +1112,7 @@
         pzemPf: dataQuality.pzemPf ? latestData.pzemPf.toFixed(2) : '--',
         vfdHz: dataQuality.vfdHz ? latestData.vfdHz.toFixed(1) : '--',
         motorRpm: dataQuality.motorRpm ? latestData.motorRpm.toFixed(0) : '--',
+        encRpm: dataQuality.encRpm ? latestData.encRpm.toFixed(0) : '--',
         vfdV: dataQuality.vfdV ? latestData.vfdV.toFixed(1) : '--',
         vfdI: dataQuality.vfdI ? latestData.vfdI.toFixed(2) : '--',
         vfdTemp: dataQuality.vfdTemp ? latestData.vfdTemp.toFixed(1) : '--',
@@ -1123,6 +1138,7 @@
           <td>${r.pzemPf}</td>
           <td>${r.vfdHz}</td>
           <td>${r.motorRpm}</td>
+          <td>${r.encRpm}</td>
           <td>${r.vfdV}</td>
           <td>${r.vfdI}</td>
           <td>${r.vfdTemp}</td>
@@ -1145,7 +1161,7 @@
         'Thoi gian', 'Nhiet do ES35 (C)', 'Do am ES35 (%)',
         'Dien ap PZEM (V)', 'Dong dien PZEM (A)', 'Cong suat PZEM (W)',
         'Dien nang PZEM (kWh)', 'He so cong suat CosPhi',
-        'Tan so bien tan (Hz)', 'Toc do dong co (RPM)',
+        'Tan so bien tan (Hz)', 'Toc do dong co (RPM)', 'Toc do encoder (RPM)',
         'Dien ap bien tan (V)', 'Dong dien bien tan (A)',
         'Nhiet do bien tan (C)', 'Thoi gian chay dong co'
       ];
@@ -1153,7 +1169,7 @@
       logRows.forEach(r => {
         csvLines.push([
           `"${r.time}"`, r.temp, r.hum, r.pzemV, r.pzemI,
-          r.pzemP, r.pzemE, r.pzemPf, r.vfdHz, r.motorRpm,
+          r.pzemP, r.pzemE, r.pzemPf, r.vfdHz, r.motorRpm, r.encRpm,
           r.vfdV, r.vfdI, r.vfdTemp, `"${r.runTime}"`
         ].join(','));
       });
@@ -1256,7 +1272,9 @@
         stateEl.style.color = '#dc2626';
       } else if (latestData.vfdHz > 0.5 || latestData.motorRpm > 10) {
         const ns = (60 * latestData.vfdHz) / 2;
-        const slip = ns > 0 ? Math.max(0, ((ns - latestData.motorRpm) / ns) * 100) : 0;
+        // Encoder (200 xung/vòng) mịn hơn cảm biến tiệm cận (bước 60 RPM), nên ưu tiên khi có tín hiệu.
+        const rpmReal = dataQuality.encRpm && latestData.encRpm > 0 ? latestData.encRpm : latestData.motorRpm;
+        const slip = ns > 0 ? Math.max(0, ((ns - rpmReal) / ns) * 100) : 0;
         if (slip > 10 && latestData.vfdHz > 5) {
           stateEl.textContent = 'CẢNH BÁO QUÁ TẢI';
           stateEl.style.color = '#dc2626';
@@ -1285,6 +1303,7 @@
       gaugePzemCurr.series[0].points[0].update(Number(((demoTimer || dataQuality.pzemI) ? latestData.pzemI : 0).toFixed(2)));
       gaugeVfdFreq.series[0].points[0].update(Number((dataQuality.vfdHz || demoTimer ? latestData.vfdHz : 0).toFixed(1)));
       gaugeMotorRpm.series[0].points[0].update(Number((dataQuality.motorRpm || demoTimer ? latestData.motorRpm : 0).toFixed(0)));
+      gaugeEncRpm.series[0].points[0].update(Number((dataQuality.encRpm || demoTimer ? latestData.encRpm : 0).toFixed(0)));
       gaugeVfdCurr.series[0].points[0].update(Number((dataQuality.vfdI || demoTimer ? latestData.vfdI : 0).toFixed(2)));
       gaugeVfdVolt.series[0].points[0].update(Number((dataQuality.vfdV || demoTimer ? latestData.vfdV : 0).toFixed(1)));
 
@@ -1296,6 +1315,8 @@
     // =========================================================
     let rtConfigs = [];
     let actions = [];
+    let plcMode = null;   // chế độ PLC báo về qua HR13: 'freq' | 'speed'
+    let vfdCtlOn = null;  // HR11: PLC có đang nhận lệnh biến tần từ web không
     const eraStatusPill = document.getElementById('eraStatusPill');
     const eraStatusText = document.getElementById('eraStatusText');
     const es35ModbusBadge = document.getElementById('es35ModbusBadge');
@@ -1479,7 +1500,10 @@
           const vfdCurrent = readScaledInt(values, 10, 0, 100);
           const vfdVoltage = readScaledInt(values, 11, 0, 600);
           const vfdTemp = readScaledInt(values, 22, -20, 150);
-          const pulseLoss = readBit(values, 23);
+          // HR17 = tốc độ encoder x 2 + bit mất xung
+          const speedWord = readInt(values, 23, 0, 32767);
+          const pulseLoss = speedWord.valid ? speedWord.value % 2 : null;
+          const encRpm = speedWord.valid ? Math.floor(speedWord.value / 2) : null;
 
           if (ambientTemp.present) dataQuality.temp = ambientTemp.valid;
           if (ambientHum.present) dataQuality.hum = ambientHum.valid;
@@ -1488,7 +1512,8 @@
           if (vfdCurrent.present) dataQuality.vfdI = vfdCurrent.valid;
           if (vfdVoltage.present) dataQuality.vfdV = vfdVoltage.valid;
           if (vfdTemp.present) dataQuality.vfdTemp = vfdTemp.valid;
-          if (hasConfiguredVal(values, 23)) dataQuality.pulseLoss = pulseLoss !== null;
+          if (speedWord.present) dataQuality.pulseLoss = dataQuality.encRpm = speedWord.valid;
+          if (encRpm !== null) latestData.encRpm = encRpm;
           if (ambientTemp.valid) latestData.temp = ambientTemp.value;
           if (ambientHum.valid) latestData.hum = ambientHum.value;
           if (vfdFreq.valid) latestData.vfdHz = vfdFreq.value;
@@ -1535,8 +1560,11 @@
           const runModeVal = readBit(values, 19);
 
           if (runModeVal !== null) {
-            setRunModeUI(runModeVal === 1 ? 'speed' : 'freq');
+            plcMode = runModeVal === 1 ? 'speed' : 'freq';
+            setRunModeUI(plcMode);
           }
+          const vfdCtlVal = readBit(values, 17);
+          if (vfdCtlVal !== null) vfdCtlOn = vfdCtlVal === 1;
 
           setRelayIf(1, 12, 'Đang chạy', 'Đang dừng');
           setRelayIf(5, 13, 'Đang chạy', 'Đang dừng');
@@ -1586,7 +1614,9 @@
       if (demoTimer) return false;
       const act = actions[actionIdx];
       if (eraWidget && act && act.action) {
-        eraWidget.triggerAction(act.action, payload);
+        // SDK 1.1.3: triggerAction(actionKey, actionIndex, data). Giá trị đặt phải nằm trong data.value.
+        if (payload === null) eraWidget.triggerAction(act.action, null);
+        else eraWidget.triggerAction(act.action, null, { value: payload });
         return true;
       }
       console.warn('Chưa cấu hình Action index:', actionIdx);
@@ -1604,7 +1634,7 @@
 
     // Reset kWh PZEM (chân V6 trong CODE_ESP32/src/main.cpp)
     bindCtl('btnResetEnergy', 'Reset bộ đếm điện năng (kWh) về 0?', () => {
-      safeTrigger(0, 1);
+      safeTrigger(0);
       if (demoTimer) {
         latestData.pzemE = 0;
         renderAllData();
@@ -1623,74 +1653,134 @@
     bindCtl('4turnOn', null, () => { safeTrigger(13); if (demoTimer) setRelayUI(4, true, 'CÓ CẢNH BÁO!', 'Bình thường', true); });
     bindCtl('4turnOff', null, () => { safeTrigger(14); if (demoTimer) setRelayUI(4, false, 'CÓ CẢNH BÁO!', 'Bình thường', true); });
 
-    document.getElementById('btnSendFreq').addEventListener('click', () => {
-      const val = parseFloat(document.getElementById('freqSlider').value);
-      safeTrigger(15, Math.round(val * 10));
-      setRunModeUI('freq');
-      if (demoTimer) {
-        demoSetpoint = { mode: 'freq', hz: val, rpm: demoSetpoint.rpm };
-        demoApplySetpoint();
-      }
-    });
-
-    document.getElementById('btnSendRpm').addEventListener('click', () => {
-      const rpm = parseFloat(document.getElementById('rpmSlider').value);
-      safeTrigger(16, rpm);
-      setRunModeUI('speed');
-      if (demoTimer) {
-        demoSetpoint = { mode: 'speed', hz: demoSetpoint.hz, rpm: rpm };
-        demoApplySetpoint();
-      }
-    });
-
-    let vfdMode = 'freq';
-    const setVfdMode = (m) => {
-      vfdMode = m;
+    // ---- Tần số / tốc độ đặt: thanh trượt và ô nhập luôn cùng một giá trị ----
+    const SETPOINT = {
+      freq:  { input: 'freqInput', slider: 'freqSlider', button: 'btnSendFreq', min: 10, max: 50, digits: 1, unit: 'Hz' },
+      speed: { input: 'rpmInput', slider: 'rpmSlider', button: 'btnSendRpm', min: 300, max: 1390, digits: 0, unit: 'RPM' }
     };
-    ['btnSendFreq', 'freqSlider'].forEach((id) => document.getElementById(id).addEventListener(id === 'freqSlider' ? 'input' : 'click', () => setVfdMode('freq')));
-    ['btnSendRpm', 'rpmSlider'].forEach((id) => document.getElementById(id).addEventListener(id === 'rpmSlider' ? 'input' : 'click', () => setVfdMode('speed')));
+    const CMD_GAP_MS = 800;         // giãn cách giữa hai lệnh ghi liên tiếp
+    const MODE_TIMEOUT_MS = 12000;  // thời gian chờ PLC báo đúng chế độ qua HR13
+    const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const say = (vi, en) => (LANG === 'en' ? en : vi);
+    let vfdMode = 'freq';
+    let vfdBusy = false;
+    let stopCount = 0;              // tăng mỗi lần bấm Dừng, để hủy lệnh Chạy đang chờ gửi
 
-    // Run/Stop biến tần dùng chung: gửi setpoint của chế độ đang chọn, chờ 400 ms rồi mới gửi Run [17].
-    // Nếu chưa cấu hình [17] thì KHÔNG gửi gì (không fallback sang Switch 1).
-    const RUN_GAP_MS = 400;
-    let vfdRunBusy = false;
-    bindCtl('btnRunVfd', 'Chạy biến tần với setpoint đang chọn?', () => {
-      if (vfdRunBusy) return;
-      const isSpeed = vfdMode === 'speed';
-      const val = parseFloat(document.getElementById(isSpeed ? 'rpmSlider' : 'freqSlider').value);
-      if (demoTimer) {
-        // "Chạy" cũng chốt setpoint của chế độ đang chọn (giống thiết bị thật)
-        demoSetpoint = isSpeed ? { mode: 'speed', hz: demoSetpoint.hz, rpm: val } : { mode: 'freq', hz: val, rpm: demoSetpoint.rpm };
-        demoRunning = true;
-        setRunModeUI(isSpeed ? 'speed' : 'freq');
-        demoApplySetpoint();
-        return;
+    // Trả về giá trị hợp lệ, hoặc null nếu ô nhập trống / ngoài giới hạn.
+    function readSetpoint(mode) {
+      const p = SETPOINT[mode];
+      const v = parseFloat(document.getElementById(p.input).value);
+      return Number.isFinite(v) && v >= p.min && v <= p.max ? Number(v.toFixed(p.digits)) : null;
+    }
+    function setpointText(mode, val) {
+      return val.toFixed(SETPOINT[mode].digits) + ' ' + SETPOINT[mode].unit;
+    }
+    function warnRange(mode) {
+      const p = SETPOINT[mode];
+      showToast(say(`Nhập giá trị từ ${p.min} đến ${p.max} ${p.unit}.`, `Enter a value from ${p.min} to ${p.max} ${p.unit}.`));
+    }
+    // PLC chỉ nhận tần số, tốc độ và lệnh Chạy từ web khi "Điều khiển Biến tần" đang bật (HR11 = 1).
+    function vfdReady() {
+      if (vfdConnectionState !== 'online') {
+        showToast(say('Biến tần chưa có tín hiệu, lệnh không được gửi.', 'Inverter offline, command not sent.'));
+        return false;
       }
+      if (vfdCtlOn === false) {
+        showToast(say('Hãy bật "Điều khiển Biến tần" trước.', 'Turn ON "Inverter control" first.'));
+        return false;
+      }
+      return true;
+    }
+    // Theo tần số: ghi HR18 trước rồi HR19 = 0 (0 RPM = PLC về chế độ tần số). Theo tốc độ: ghi HR19.
+    async function writeSetpoint(mode, val) {
+      if (mode === 'speed') return safeTrigger(16, val);
+      if (!safeTrigger(15, Math.round(val * 10))) return false;
+      await waitMs(CMD_GAP_MS);
+      return safeTrigger(16, 0);
+    }
+    async function waitPlcMode(mode) {
+      const end = Date.now() + MODE_TIMEOUT_MS;
+      while (plcMode !== mode && Date.now() < end) await waitMs(250);
+      return plcMode === mode;
+    }
+    function applyDemoSetpoint(mode, val) {
+      demoSetpoint = { ...demoSetpoint, mode, [mode === 'speed' ? 'rpm' : 'hz']: val };
+      setRunModeUI(mode);
+      demoApplySetpoint();
+    }
+
+    async function sendSetpoint(mode) {
+      const val = readSetpoint(mode);
+      vfdMode = mode;
+      if (val === null) return warnRange(mode);
+      if (demoTimer) return applyDemoSetpoint(mode, val);
+      if (vfdBusy || !vfdReady()) return;
+      vfdBusy = true;
+      try {
+        if (!(await writeSetpoint(mode, val))) return;
+        showToast(say('Đã gửi ', 'Sent ') + setpointText(mode, val));
+        if (!(await waitPlcMode(mode))) {
+          showToast(say('PLC chưa chuyển chế độ, hãy gửi lại.', 'PLC has not switched mode, please send again.'));
+        }
+      } finally { vfdBusy = false; }
+    }
+
+    Object.entries(SETPOINT).forEach(([mode, p]) => {
+      const input = document.getElementById(p.input), slider = document.getElementById(p.slider);
+      slider.addEventListener('input', () => {
+        input.value = parseFloat(slider.value).toFixed(p.digits);
+        input.classList.remove('bad');
+        vfdMode = mode;
+      });
+      input.addEventListener('input', () => {
+        const v = readSetpoint(mode);
+        input.classList.toggle('bad', v === null);
+        if (v !== null) slider.value = v;
+        vfdMode = mode;
+      });
+      input.addEventListener('change', () => {
+        const v = readSetpoint(mode);
+        if (v !== null) input.value = v.toFixed(p.digits);
+      });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { input.blur(); sendSetpoint(mode); } });
+      document.getElementById(p.button).addEventListener('click', () => sendSetpoint(mode));
+    });
+
+    // Chạy: gửi giá trị đặt của chế độ đang chọn, chờ PLC báo đúng chế độ (HR13) rồi mới gửi Run [17].
+    document.getElementById('btnRunVfd').addEventListener('click', async () => {
+      const mode = vfdMode, val = readSetpoint(mode);
+      if (val === null) return warnRange(mode);
+      if (demoTimer) {
+        demoRunning = true;
+        return applyDemoSetpoint(mode, val);
+      }
+      if (vfdBusy || !vfdReady()) return;
       if (!(actions[17] && actions[17].action)) {
         showToast('Chưa cấu hình Action [17] (Run biến tần) — lệnh không được gửi.');
         return;
       }
-      const sent = isSpeed ? safeTrigger(16, val) : safeTrigger(15, Math.round(val * 10));
-      if (!sent) return; // setpoint không gửi được thì không chạy
-      setRunModeUI(isSpeed ? 'speed' : 'freq');
-      vfdRunBusy = true;
-      setTimeout(() => { safeTrigger(17); vfdRunBusy = false; }, RUN_GAP_MS);
+      vfdBusy = true;
+      try {
+        const stopMark = stopCount;
+        if (!(await askConfirm(say('Chạy biến tần ở ', 'Run the inverter at ') + setpointText(mode, val) + '?'))) return;
+        if (!(await writeSetpoint(mode, val))) return; // giá trị đặt không gửi được thì không chạy
+        await waitMs(CMD_GAP_MS);
+        if (!(await waitPlcMode(mode))) {
+          showToast(say('PLC chưa chuyển chế độ, chưa gửi lệnh Chạy.', 'PLC has not switched mode, Run not sent.'));
+          return;
+        }
+        if (stopCount !== stopMark || demoTimer) return;
+        if (safeTrigger(17)) showToast(say('Đã gửi lệnh Chạy ở ', 'Run sent at ') + setpointText(mode, val));
+      } finally { vfdBusy = false; }
     });
 
     bindCtl('btnStopVfd', 'Dừng biến tần?', () => {
+      stopCount++;
       safeTrigger(18);
       if (demoTimer) {
         demoRunning = false;
         demoApplySetpoint();
       }
-    });
-
-    document.getElementById('freqSlider').addEventListener('input', (e) => {
-      document.getElementById('setFreqLabel').textContent = parseFloat(e.target.value).toFixed(1) + ' Hz';
-    });
-
-    document.getElementById('rpmSlider').addEventListener('input', (e) => {
-      document.getElementById('setRpmLabel').textContent = parseInt(e.target.value, 10) + ' RPM';
     });
 
     // =========================================================
@@ -1715,7 +1805,7 @@
     function demoApplySetpoint() {
       const t = demoTargets();
       latestData.vfdHz = t.hz;
-      latestData.motorRpm = t.rpm;
+      latestData.motorRpm = latestData.encRpm = t.rpm;
       renderAllData();
     }
 
@@ -1733,6 +1823,7 @@
 
       latestData.vfdHz = targetHz;
       latestData.motorRpm = targetRpm > 0 ? Math.min(1390, Math.max(0, targetRpm + (Math.random() - 0.5) * 12)) : 0;
+      latestData.encRpm = targetRpm > 0 ? Math.max(0, targetRpm + (Math.random() - 0.5) * 4) : 0;
       latestData.vfdI = latestData.pzemI * 0.95;
       latestData.vfdV = (targetHz / 50) * 380;
       latestData.vfdTemp = 38.5 + (targetHz / 50) * 6.0 + (Math.random() - 0.5) * 0.8;
@@ -1743,7 +1834,7 @@
       setModbusBadge(vfdModbusBadge, 'online', 'Modbus: Mô phỏng (OK)');
       setModbusBadge(pzemModbusBadge, 'online', 'PZEM: Mô phỏng (OK)');
       renderAllData();
-      pushChartPoint(latestData.motorRpm, latestData.pzemP, latestData.vfdHz, latestData.pzemI);
+      pushChartPoint(latestData.motorRpm, latestData.pzemP, latestData.vfdHz, latestData.pzemI, latestData.encRpm);
       appendLogRow();
     }
 
@@ -1795,8 +1886,8 @@
         demoRunning = true;
         demoSetpoint = {
           mode: currentRunMode,
-          hz: parseFloat(document.getElementById('freqSlider').value),
-          rpm: parseFloat(document.getElementById('rpmSlider').value)
+          hz: readSetpoint('freq') ?? 25,
+          rpm: readSetpoint('speed') ?? 700
         };
         demoTimer = setInterval(stepDemo, 2000);
         stepDemo();
@@ -1813,7 +1904,7 @@
       const anyOnline = [es35ConnectionState, vfdConnectionState, pzemConnectionState].includes('online');
       if (!anyValid || !anyOnline) return; // không có dữ liệu hợp lệ thì không tạo điểm/dòng log
       const v = (k) => (dataQuality[k] ? latestData[k] : null);
-      pushChartPoint(v('motorRpm'), v('pzemP'), v('vfdHz'), v('pzemI'));
+      pushChartPoint(v('motorRpm'), v('pzemP'), v('vfdHz'), v('pzemI'), v('encRpm'));
       appendLogRow();
     }
     setInterval(sampleTick, SAMPLE_MS);
@@ -1839,6 +1930,8 @@
   const I18N_EN = {"TRƯỜNG ĐẠI HỌC THỦ DẦU MỘT — VIỆN KỸ THUẬT CÔNG NGHỆ": "THU DAU MOT UNIVERSITY — INSTITUTE OF ENGINEERING AND TECHNOLOGY", "THIẾT KẾ VÀ TRIỂN KHAI HỆ THỐNG ĐIỀU KHIỂN, GIÁM SÁT ĐỘNG CƠ DỰA TRÊN PLC TÍCH HỢP MODBUS RTU/TCP VÀ NỀN TẢNG IOT ERA EOH": "DESIGN AND IMPLEMENTATION OF A PLC-BASED MOTOR CONTROL AND MONITORING SYSTEM INTEGRATING MODBUS RTU/TCP AND THE ERA EOH IOT PLATFORM", "GVHD:": "Supervisor:", "SVTH:": "Student:", "MSSV:": "Student ID:", "TS. Ngô Sỹ": "Dr. Ngô Sỹ", "Giám Sát & Điều Khiển Động Cơ PLC - E-Ra IoT V6": "PLC Motor Monitoring & Control - E-Ra IoT V6", "Đang kết nối E-Ra...": "Connecting to E-Ra...", "Đã nhận cấu hình E-Ra": "E-Ra configuration received", "Không tải được E-Ra SDK": "Could not load E-Ra SDK", "Đang chờ E-Ra...": "Waiting for E-Ra...", "Chế độ Mô phỏng": "Simulation mode", "Mô phỏng: TẮT": "Simulation: OFF", "Mô phỏng: BẬT": "Simulation: ON", "Xuất Excel": "Export Excel", "Bật/tắt dữ liệu mô phỏng khi test offline": "Toggle simulated data for offline testing", "Xuất dữ liệu giám sát ra file Excel (.csv)": "Export monitoring data to Excel (.csv)", "Tổng quan": "Overview", "Điều khiển": "Control", "Điện năng PZEM": "PZEM Power", "Biểu đồ & Dữ liệu": "Charts & Data", "Cấu hình": "Config", "Trạng thái": "Status", "Tần số": "Frequency", "Tốc độ": "Speed", "Biến tần": "Inverter", "Cảm biến môi trường ES35-SW & Trạng thái hệ thống PLC S7-1200": "ES35-SW Environment Sensor & PLC S7-1200 System Status", "🌡️ Cảm biến Nhiệt độ & Độ ẩm (ES35-SW)": "🌡️ Temperature & Humidity Sensor (ES35-SW)", "Modbus: Chờ dữ liệu": "Modbus: Waiting for data", "Modbus: Không nhận dữ liệu PLC": "Modbus: No PLC data received", "Modbus: Chờ dữ liệu PLC": "Modbus: Waiting for PLC data", "Modbus: Kết nối tốt": "Modbus: Connected", "Modbus: PLC báo offline": "Modbus: PLC reports offline", "Modbus: Bit trạng thái sai định dạng": "Modbus: Invalid status bit format", "Modbus: Có dữ liệu": "Modbus: Data received", "Modbus: Dữ liệu cảm biến sai định dạng": "Modbus: Invalid sensor data format", "Modbus: Dữ liệu biến tần sai định dạng": "Modbus: Invalid inverter data format", "Modbus: Mô phỏng (OK)": "Modbus: Simulated (OK)", "Nhiệt độ môi trường": "Ambient temperature", "Độ ẩm không khí": "Air humidity", "⚙️ Động cơ 3 Pha & Biến tần VFC3610": "⚙️ 3-Phase Motor & VFC3610 Inverter", "Trạng thái vận hành": "Operating status", "CHỜ TÍN HIỆU": "WAITING FOR SIGNAL", "Chế độ chạy": "Run mode", "CHẠY THEO TẦN SỐ": "RUN BY FREQUENCY", "CHẠY THEO TỐC ĐỘ": "RUN BY SPEED", "Nhiệt độ biến tần": "Inverter temperature", "Thời gian chạy ĐC": "Motor run time", "MẤT TÍN HIỆU MODBUS": "MODBUS SIGNAL LOST", "CHỜ DỮ LIỆU PLC": "WAITING FOR PLC DATA", "DỮ LIỆU PLC SAI ĐỊNH DẠNG": "INVALID PLC DATA FORMAT", "MẤT XUNG TỐC ĐỘ": "SPEED PULSE LOST", "QUÁ NHIỆT BIẾN TẦN": "INVERTER OVERTEMPERATURE", "CẢNH BÁO QUÁ TẢI": "OVERLOAD WARNING", "ĐANG VẬN HÀNH": "RUNNING", "ĐANG DỪNG": "STOPPED", "Thông số đo năng lượng PZEM-004T (ESP32 Virtual Pin V0 – V6)": "PZEM-004T Energy Measurements (ESP32 Virtual Pin V0 – V6)", "CÔNG SUẤT (V2)": "POWER (V2)", "Công suất tác dụng P": "Active power P", "ĐIỆN NĂNG TIÊU THỤ (V3)": "ENERGY CONSUMED (V3)", "Tổng điện năng tích lũy": "Total accumulated energy", "TẦN SỐ LƯỚI (V4)": "GRID FREQUENCY (V4)", "Tần số nguồn cấp": "Supply frequency", "HỆ SỐ CÔNG SUẤT (V5)": "POWER FACTOR (V5)", "Đồng hồ giám sát Biến tần & Động cơ (PLC S7-1200)": "Inverter & Motor Gauges (PLC S7-1200)", "Đồng hồ giám sát điện năng PZEM-004T": "PZEM-004T Power Gauges", "Điều khiển thiết bị & Cảnh báo qua E-Ra IoT": "Device Control & Alarms via E-Ra IoT", "Động cơ (Switch 1)": "Motor (Switch 1)", "Động cơ (Switch 2)": "Motor (Switch 2)", "Động cơ (Switch 3)": "Motor (Switch 3)", "Động cơ (Switch 4)": "Motor (Switch 4)", "Động cơ (Switch 5)": "Motor (Switch 5)", "Đang dừng": "Stopped", "Đang chạy": "Running", "Chạy": "Run", "Dừng": "Stop", "Điều khiển Biến tần": "Inverter Control", "Tắt": "Off", "Bật": "On", "Đang cân bằng": "Balancing", "Cảnh báo & Còi báo": "Alarm & Buzzer", "Bình thường": "Normal", "Kiểm tra": "Test", "Tắt còi": "Silence buzzer", "CÓ CẢNH BÁO!": "ALARM!", "Nhiệt độ Biến tần: Bình thường (< 45°C)": "Inverter temp: Normal (< 45°C)", "Nhiệt độ Biến tần: Chờ dữ liệu hợp lệ": "Inverter temp: Waiting for valid data", "Xung tốc độ: Bình thường": "Speed pulse: Normal", "Xung tốc độ: Chờ dữ liệu PLC": "Speed pulse: Waiting for PLC data", "CẢNH BÁO: Mất tín hiệu xung tốc độ (= 1)": "WARNING: Speed pulse signal lost (= 1)", "🎛️ Đặt tần số biến tần (10 – 50 Hz):": "🎛️ Set inverter frequency (10 – 50 Hz):", "Gửi tần số": "Send frequency", "⚡ Đặt tốc độ động cơ (0 – 1390 RPM):": "⚡ Set motor speed (0 – 1390 RPM):", "Gửi tốc độ": "Send speed", "Biểu đồ giám sát thông số theo thời gian thực": "Real-time Parameter Chart", "Bảng dữ liệu giám sát & Xuất báo cáo Excel": "Monitoring Data Table & Excel Export", "Hiển thị tối đa 50 mẫu gần nhất để xuất báo cáo Excel (.csv)": "Showing up to the 50 most recent samples for Excel (.csv) export", "Xóa bảng": "Clear table", "Thời gian": "Time", "Nhiệt độ ES35 (°C)": "ES35 Temp (°C)", "Độ ẩm ES35 (%)": "ES35 Humidity (%)", "Áp PZEM (V)": "PZEM Volt (V)", "Dòng PZEM (A)": "PZEM Current (A)", "Công suất (W)": "Power (W)", "Điện năng (kWh)": "Energy (kWh)", "Tần số Biến tần (Hz)": "Inverter Freq (Hz)", "Tốc độ (RPM)": "Speed (RPM)", "Áp biến tần (V)": "Inverter Volt (V)", "Dòng biến tần (A)": "Inverter Current (A)", "Nhiệt độ Biến tần (°C)": "Inverter Temp (°C)", "Thời gian chạy": "Run time", "📌 Hướng dẫn gắn Datastream & Action trên E-Ra EOH Iframe Widget": "📌 Datastream & Action mapping guide for E-Ra EOH Iframe Widget (details in Vietnamese)", "▶ Chạy / Dừng biến tần": "▶ Inverter Run / Stop", "Chạy theo tần số đã đặt": "Runs at the set frequency", "Chạy theo tốc độ đã đặt": "Runs at the set speed", "Điện Áp PZEM (V0)": "PZEM Voltage (V0)", "Dòng Điện PZEM (V1)": "PZEM Current (V1)", "Tần Số Biến Tần": "Inverter Frequency", "Tốc Độ Động Cơ": "Motor Speed", "Dòng Điện Biến Tần": "Inverter Current", "Điện Áp Biến Tần": "Inverter Voltage", "Tốc độ (RPM) / Công suất (W)": "Speed (RPM) / Power (W)", "Tần số (Hz) / Dòng (A)": "Frequency (Hz) / Current (A)", "Công suất PZEM (W)": "PZEM Power (W)", "Tần số Biến tần (Hz)": "Inverter Frequency (Hz)", "Chưa có dữ liệu để xuất! Hãy kết nối E-Ra hoặc bật chế độ Mô phỏng.": "No data to export! Connect to E-Ra or enable Simulation mode."};
   Object.assign(I18N_EN, {
     'Nút dùng chung cho cả chế độ tần số và tốc độ': 'Shared button for both frequency and speed modes',
+    'Tốc Độ Encoder': 'Encoder Speed', 'Tốc độ encoder (RPM)': 'Encoder speed (RPM)', 'Encoder (RPM)': 'Encoder (RPM)',
+    '⚡ Đặt tốc độ động cơ (300 – 1390 RPM):': '⚡ Set motor speed (300 – 1390 RPM):',
     'Chưa rõ': 'Unknown', 'Đang bật': 'On', 'Hủy': 'Cancel', 'Xác nhận': 'Confirm',
     'PZEM: Chờ dữ liệu': 'PZEM: Waiting for data', 'PZEM: Có dữ liệu': 'PZEM: Data OK',
     'PZEM: Không nhận dữ liệu': 'PZEM: No data', 'PZEM: Dữ liệu sai định dạng': 'PZEM: Invalid data format',
@@ -1874,8 +1967,8 @@
   }
   function eachTitle(fn) { document.querySelectorAll('[title]').forEach(fn); }
   const GT = [[gaugePzemVolt, 'Điện Áp PZEM (V0)'], [gaugePzemCurr, 'Dòng Điện PZEM (V1)'], [gaugeVfdFreq, 'Tần Số Biến Tần'],
-              [gaugeMotorRpm, 'Tốc Độ Động Cơ'], [gaugeVfdCurr, 'Dòng Điện Biến Tần'], [gaugeVfdVolt, 'Điện Áp Biến Tần']];
-  const SN = ['Tốc độ (RPM)', 'Công suất PZEM (W)', 'Tần số Biến tần (Hz)', 'Dòng PZEM (A)'];
+              [gaugeMotorRpm, 'Tốc Độ Động Cơ'], [gaugeEncRpm, 'Tốc Độ Encoder'],[gaugeVfdCurr, 'Dòng Điện Biến Tần'], [gaugeVfdVolt, 'Điện Áp Biến Tần']];
+  const SN = ['Tốc độ (RPM)', 'Công suất PZEM (W)', 'Tần số Biến tần (Hz)', 'Dòng PZEM (A)', 'Tốc độ encoder (RPM)'];
   function applyCharts() {
     GT.forEach(([c, vi]) => c.setTitle({ text: tt(vi) }));
     realtimeChart.yAxis[0].setTitle({ text: tt('Tốc độ (RPM) / Công suất (W)') });
@@ -1939,6 +2032,7 @@
     $('lsState').textContent = $('motorStateText').textContent;
     $('lsHz').textContent = ok(dataQuality.vfdHz) ? latestData.vfdHz.toFixed(1) + ' Hz' : '--';
     $('lsRpm').textContent = ok(dataQuality.motorRpm) ? Math.round(latestData.motorRpm) + ' RPM' : '--';
+    $('lsEnc').textContent = ok(dataQuality.encRpm) ? Math.round(latestData.encRpm) + ' RPM' : '--';
   }, 500);
 
   if (LANG === 'en') setLang('en');
