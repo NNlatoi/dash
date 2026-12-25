@@ -2591,6 +2591,7 @@
     "Thời gian đóng": "Closed for",
     "Đóng": "Closed",
     "Cắt": "Open",
+    "Mất dữ liệu": "No data",
     "Biến tần chạy": "Inverter running",
     "Ngày": "Date",
     "Nội dung": "Work done",
@@ -2787,17 +2788,30 @@
     if (!Number.isFinite(v) || v < lo || v > hi) return null;
     return slot === 6 && v === 0 ? null : v; // PLC gửi 0 khi chưa đọc được ES35
   }
-  // sw[slot] = [[t, 0|1], ...] các lần đổi trạng thái; al[loại] = [[bắt đầu, kết thúc | null, giá trị xa nhất], ...]
+  // Ô trạng thái khác 0/1 hoặc nhiệt độ ngoài dải là dấu hiệu E-Ra đang đọc sai thanh ghi PLC.
+  function garbled(slot, raw) {
+    const v = Number(raw);
+    return slot >= 12 && slot <= 21 ? v !== 0 && v !== 1 : slot === 6 && !(v >= RAW_RANGE[6][0] && v <= RAW_RANGE[6][1]);
+  }
+  // sw[slot] = [[t, 0|1|null], ...] các lần đổi trạng thái, null = từ đó mất dữ liệu; al[loại] = [[bắt đầu, kết thúc | null, giá trị xa nhất], ...]
   const newDay = () => ({ n: 0, kwh: 0, e0: null, e: null, first: {}, last: {}, sw: {}, al: {} });
+  const GAP_MS = 30 * 60000; // trống số liệu quá 30 phút (hệ thống tắt) thì không nối tiếp sự kiện cũ
+
+  function openRun(day, type, t) { // cảnh báo đang kéo dài tới thời điểm t, không có thì trả về null
+    const runs = day.al[type], run = runs && runs[runs.length - 1];
+    if (!run || run[1] !== null) return null;
+    if (t - day.last[type] <= GAP_MS) return run;
+    run[1] = day.last[type];
+    return null;
+  }
 
   function markAlarm(day, type, t, cond, value) {
     if (cond === null || t <= (day.last[type] || 0)) return false;
+    const runs = day.al[type] || [], run = openRun(day, type, t), worst = ALARMS[type].worst;
     if (!day.first[type]) day.first[type] = t;
     day.last[type] = t;
-    const runs = day.al[type] || [], run = runs[runs.length - 1], open = Boolean(run && run[1] === null);
-    const worst = ALARMS[type].worst;
-    if (cond && open) { if (worst) run[2] = worst(run[2], value); return false; }
-    if (!cond) { if (open) run[1] = t; return false; }
+    if (cond && run) { if (worst) run[2] = worst(run[2], value); return false; }
+    if (!cond) { if (run) run[1] = t; return false; }
     if (runs.length >= RUN_CAP) return false;
     runs.push([t, null, worst ? value : null]);
     day.al[type] = runs;
@@ -2807,7 +2821,8 @@
   // Trả về danh sách cảnh báo vừa bắt đầu.
   function feed(day, slot, t, raw, env) {
     const v = cleanRaw(slot, raw);
-    if (v === null || t <= (day.last[slot] || 0)) return [];
+    const before = day.last[slot] || 0;
+    if (v === null || t <= before) return [];
     if (!day.first[slot]) day.first[slot] = t;
     day.last[slot] = t;
 
@@ -2826,13 +2841,14 @@
     if (SWITCHES[slot]) {
       const state = slot === 8 ? Number(v > 5) : v; // biến tần coi là chạy khi tần số trên 0,5 Hz
       const list = day.sw[slot] = day.sw[slot] || [];
+      if (before && t - before > GAP_MS && list.length < RUN_CAP) list.push([before, null]);
       if ((!list.length || list[list.length - 1][1] !== state) && list.length < RUN_CAP) list.push([t, state]);
     }
     return ALARM_TYPES.filter((type) => {
       const a = ALARMS[type];
       if (a.slot !== slot) return false;
-      const runs = day.al[type], open = Boolean(runs && runs.length && runs[runs.length - 1][1] === null), val = a.conv(v);
-      return markAlarm(day, type, t, open ? !a.off(val) : a.on(val), val);
+      const val = a.conv(v);
+      return markAlarm(day, type, t, openRun(day, type, t) ? !a.off(val) : a.on(val), val);
     });
   }
 
@@ -2847,7 +2863,8 @@
   const liveLog = store.get('live', {});
   const requested = new Set();
 
-  const makeSig = () => JSON.stringify([limits, historyConfigs.map((h) => h.id).sort()]);
+  const HIST_VER = 2; // tăng khi đổi cách gom số liệu, bản lưu cũ trong trình duyệt sẽ được tải lại
+  const makeSig = () => JSON.stringify([HIST_VER, limits, historyConfigs.map((h) => h.id).sort()]);
   const lastDays = (n) => Array.from({ length: n }, (_, i) => shiftDay(dayKey(Date.now()), -i));
 
   function openCache() {
@@ -2879,9 +2896,12 @@
   function buildDay(key, points) {
     const day = newDay(), env = { 6: new Map(), 7: new Map() }, log = liveLog[key] || {};
     const seen = (kind, t) => (log[kind] || []).some(([from, to]) => t >= from && t <= to);
+    const minute = (t) => Math.floor(t / 60000), bad = new Set();
+    points.forEach(([t, slot, raw]) => { if (garbled(slot, raw)) for (let i = -5; i <= 5; i++) bad.add(minute(t) + i); });
     let es35 = null;
     day.n = points.length;
     const items = points.filter(([t, slot, raw]) => {
+      if (slot > 5 && bad.has(minute(t))) return false; // lúc đọc sai thanh ghi thì mọi số liệu từ PLC đều không tin được
       if (slot === 20) es35 = cleanRaw(20, raw);
       if (es35 === 0 && (slot === 6 || slot === 7)) return false; // ES35 mất kết nối thì số đo không còn đúng
       if (env[slot] && cleanRaw(slot, raw) !== null) env[slot].set(Math.floor(t / 60000), [cleanRaw(slot, raw) / 10, 1]);
@@ -2889,8 +2909,8 @@
     });
     Object.keys(log).forEach((k) => log[k].forEach(([from, to, v]) => {
       const kind = ALARMS[k] ? k : Number(k);
-      items.push([from, kind, v]);
-      if (to > from) items.push([to, kind, v]);
+      for (let t = from; t < to; t += 600000) items.push([t, kind, v]); // chia đoạn dài để không bị coi là trống số liệu
+      items.push([to, kind, v]);
     }));
     items.sort((a, b) => a[0] - b[0]).forEach((item) => replay(day, item, {}));
     days[key] = day;
@@ -3098,6 +3118,7 @@
         const day = set[key];
         if (!day || !day.last[type]) return;
         let runs = day.al[type] || [];
+        if (prev && day.first[type] - prev.seen > GAP_MS) { prev.t1 = prev.seen; prev = null; }
         if (prev) {
           if (runs.length && runs[0][0] === day.first[type]) {
             prev.t1 = runs[0][1];
@@ -3121,9 +3142,18 @@
   function collectSwitching() {
     const set = viewDays(), events = [], counts = {};
     Object.keys(SWITCHES).forEach((slot) => {
-      let state = null, onAt = null;
+      let state = null, onAt = null, seen = null;
+      const lose = (t) => { // đang đóng thì mất dữ liệu: không biết cắt lúc nào
+        if (state === 1) events.push({ slot, t, lost: true, held: onAt ? t - onAt : null });
+        state = onAt = null;
+      };
       viewKeys().forEach((key) => {
-        ((set[key] && set[key].sw[slot]) || []).forEach(([t, s]) => {
+        const day = set[key];
+        if (!day || !day.last[slot]) return;
+        if (seen && day.first[slot] - seen > GAP_MS) lose(seen);
+        seen = day.last[slot];
+        (day.sw[slot] || []).forEach(([t, s]) => {
+          if (s === null) { lose(t); return; }
           if (state !== null && s !== state) {
             events.push({ slot, t, on: s === 1, held: s === 0 && onAt ? t - onAt : null });
             if (s === 1) counts[slot] = (counts[slot] || 0) + 1;
@@ -3132,6 +3162,7 @@
           state = s;
         });
       });
+      if (seen && !demoTimer && Date.now() - seen > GAP_MS) lose(seen);
     });
     return { events: events.sort((a, b) => b.t - a.t), counts };
   }
@@ -3160,6 +3191,7 @@
     series: [{ name: tt('Điện năng'), data: [] }]
   });
 
+  const switchText = (r) => (r.on ? 'Đóng' : r.lost ? 'Mất dữ liệu' : 'Cắt');
   const heldText = (ms) => (ms === null || ms === undefined ? '--' : formatRunDuration(ms));
   const peakText = (r) => (r.peak === null || r.peak === undefined ? '--' : `${r.peak.toFixed(1)} ${ALARMS[r.type].unit}`);
 
@@ -3197,7 +3229,7 @@
     setHtml('switchCounts', Object.keys(SWITCHES).filter((slot) => counts[slot])
       .map((slot) => `<span>${esc(tt(SWITCHES[slot]))}: ${counts[slot]} ${say('lần đóng', 'closings')}</span>`).join(''));
     setHtml('switchTableBody', events.length ? events.slice(0, SHOW_ROWS).map((r) => `<tr><td>${fmtTime(r.t)}</td><td>${SWITCHES[r.slot]}</td>
-      <td class="${r.on ? 'state-on' : 'state-off'}">${r.on ? 'Đóng' : 'Cắt'}</td><td>${r.on ? '' : heldText(r.held)}</td></tr>`).join('') : emptyRow(4));
+      <td class="${r.on ? 'state-on' : 'state-off'}">${switchText(r)}</td><td>${r.on ? '' : heldText(r.held)}</td></tr>`).join('') : emptyRow(4));
   }
 
   document.querySelectorAll('.range-btns').forEach((box) => {
@@ -3245,7 +3277,7 @@
   $('btnExportAlarm').addEventListener('click', () => exportTable('LichSuCanhBao', ['Bắt đầu', 'Kết thúc', 'Kéo dài', 'Cảnh báo', 'Giá trị đỉnh'],
     collectAlarms().map((r) => [fmtTime(r.t0), r.t1 === null ? tt('Đang báo') : fmtTime(r.t1), heldText(r.t1 === null ? null : r.t1 - r.t0), tt(ALARMS[r.type].name), peakText(r)])));
   $('btnExportSwitch').addEventListener('click', () => exportTable('LichSuDongCat', ['Thời gian', 'Thiết bị', 'Trạng thái', 'Thời gian đóng'],
-    collectSwitching().events.map((r) => [fmtTime(r.t), tt(SWITCHES[r.slot]), tt(r.on ? 'Đóng' : 'Cắt'), r.on ? '' : heldText(r.held)])));
+    collectSwitching().events.map((r) => [fmtTime(r.t), tt(SWITCHES[r.slot]), tt(switchText(r)), r.on ? '' : heldText(r.held)])));
 
   // ---------- 8h. Dự đoán xu hướng nhiệt độ, độ ẩm ----------
   // Hồi quy tuyến tính y = a + b·x trên 60 phút gần nhất (x = 0 là hiện tại), kéo dài 30 phút.
