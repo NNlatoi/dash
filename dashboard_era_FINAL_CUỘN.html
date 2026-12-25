@@ -1099,6 +1099,7 @@
           <tbody id="switchTableBody"></tbody>
         </table>
       </div>
+      <p class="config-note" style="margin:12px 0 0;">Lúc trang đóng, E-Ra lưu 10 phút một mẫu nên mốc thời gian lệch tối đa 10 phút.</p>
     </div>
 
     <div class="section-title">Lịch sử bảo dưỡng</div>
@@ -2614,7 +2615,8 @@
     "File sao lưu không đúng": "Not a valid backup file",
     "Chưa gắn dữ liệu lịch sử trên E-Ra, chỉ ghi khi trang đang mở": "History is not mapped on E-Ra, recording only while this page is open",
     "E-Ra chưa trả lịch sử, sẽ thử lại sau": "E-Ra has not returned history, will retry",
-    "Số liệu mô phỏng": "Simulated data"
+    "Số liệu mô phỏng": "Simulated data",
+    "Lúc trang đóng, E-Ra lưu 10 phút một mẫu nên mốc thời gian lệch tối đa 10 phút.": "While this page is closed, E-Ra keeps one sample every 10 minutes, so times can be up to 10 minutes off."
   };
   let LANG = 'vi';
   try { LANG = localStorage.getItem('dashLang') === 'en' ? 'en' : 'vi'; } catch (e) {}
@@ -2770,7 +2772,6 @@
     pz: { name: 'Mất dữ liệu PZEM' }
   };
   const ALARM_TYPES = Object.keys(ALARMS);
-  const WEB_ONLY = ALARM_TYPES.filter((type) => !ALARMS[type].slot);
   const SWITCHES = {
     12: 'Động cơ (Switch 1)', 13: 'Động cơ (Switch 2)', 14: 'Động cơ (Switch 3)', 15: 'Động cơ (Switch 4)', 16: 'Động cơ (Switch 5)',
     17: 'Điều khiển Biến tần', 8: 'Biến tần chạy'
@@ -2810,10 +2811,13 @@
     if (!day.first[slot]) day.first[slot] = t;
     day.last[slot] = t;
 
-    if (slot === 3 && v > 0) { // ESP32 gửi 0 khi mất PZEM nên bỏ qua số 0; số nhỏ hơn lần trước nghĩa là đã reset
+    // ESP32 gửi 0 khi mất PZEM nên bỏ qua số 0. Số giảm mạnh là đã reset, giảm ít là giá trị cũ gửi lại nên bỏ qua.
+    if (slot === 3 && v > 0) {
+      const reset = day.e !== null && (v < day.e / 2 || day.e - v > 0.1);
       if (day.e === null) day.e0 = v;
-      else day.kwh += v >= day.e ? v - day.e : v;
-      day.e = v;
+      else if (reset) day.kwh += v;
+      else if (v > day.e) day.kwh += v - day.e;
+      if (day.e === null || reset || v > day.e) day.e = v;
     }
     if (env[slot]) {
       const m = Math.floor(t / 60000), cell = env[slot].get(m) || [0, 0];
@@ -2832,13 +2836,15 @@
     });
   }
 
-  // ---------- 8c. Tải lịch sử từ E-Ra, mỗi lần một ngày ----------
-  const HIST_KEEP = 31, HIST_TIMEOUT_MS = 20000, HIST_REFRESH_MS = 600000;
+  // ---------- 8c. Tải lịch sử từ E-Ra, mỗi lần tối đa 7 ngày ----------
+  // E-Ra lưu 10 phút một mẫu và trả dần từng biến, nên chờ đủ các biến hoặc chờ đến khi không còn gói mới.
+  const HIST_KEEP = 31, HIST_CHUNK = 7, HIST_TIMEOUT_MS = 20000, HIST_QUIET_MS = 3000, HIST_REFRESH_MS = 600000;
   let days = {};            // ngày -> số liệu đã gom
   let histSig = '';
   let histDays = [7, 14, 30].includes(store.get('histDays', 7)) ? store.get('histDays', 7) : 7;
   let histLoading = false, histAgain = false, histPending = null, histStatus = '';
-  let liveBuf = [];         // giá trị trực tiếp 15 phút gần nhất, ghép nối vào sau lịch sử
+  // Nhật ký khi trang đang mở: ngày -> ô hoặc loại cảnh báo -> [[từ, đến, giá trị], ...], dày hơn mẫu 10 phút của E-Ra
+  const liveLog = store.get('live', {});
   const requested = new Set();
 
   const makeSig = () => JSON.stringify([limits, historyConfigs.map((h) => h.id).sort()]);
@@ -2855,9 +2861,13 @@
   function saveCache() {
     if (!histSig) return;
     const oldest = shiftDay(dayKey(Date.now()), -HIST_KEEP);
-    Object.keys(days).forEach((key) => { if (key < oldest) delete days[key]; });
+    [days, liveLog].forEach((set) => Object.keys(set).forEach((key) => { if (key < oldest) delete set[key]; }));
     store.set('hist', { sig: histSig, days });
+    store.set('live', liveLog);
+    const from = Date.now() / 60000 - 200; // đủ cho biểu đồ xu hướng 180 phút
+    store.set('env', [6, 7].map((slot) => [...envMin[slot]].filter(([m]) => m >= from)));
   }
+  store.get('env', []).forEach((list, i) => { envMin[6 + i] = new Map(list); });
 
   // Thời gian không ghi múi giờ được hiểu là UTC, giống cách ứng dụng E-Ra gửi yêu cầu.
   function pointTime(x) {
@@ -2867,66 +2877,82 @@
   }
 
   function buildDay(key, points) {
-    const old = days[key], day = newDay(), env = { 6: new Map(), 7: new Map() };
+    const day = newDay(), env = { 6: new Map(), 7: new Map() }, log = liveLog[key] || {};
+    const seen = (kind, t) => (log[kind] || []).some(([from, to]) => t >= from && t <= to);
     let es35 = null;
     day.n = points.length;
-    points.forEach(([t, slot, raw]) => {
+    const items = points.filter(([t, slot, raw]) => {
       if (slot === 20) es35 = cleanRaw(20, raw);
-      if (es35 === 0 && (slot === 6 || slot === 7)) return; // ES35 mất kết nối thì số đo không còn đúng
-      feed(day, slot, t, raw, env);
+      if (es35 === 0 && (slot === 6 || slot === 7)) return false; // ES35 mất kết nối thì số đo không còn đúng
+      if (env[slot] && cleanRaw(slot, raw) !== null) env[slot].set(Math.floor(t / 60000), [cleanRaw(slot, raw) / 10, 1]);
+      return !seen(slot === 20 ? 'es' : slot === 21 ? 'vf' : slot, t); // lúc trang mở đã có nhật ký dày hơn
     });
-    if (old) {
-      WEB_ONLY.forEach((type) => {
-        if (!old.last[type]) return;
-        day.first[type] = old.first[type];
-        day.last[type] = old.last[type];
-        if (old.al[type]) day.al[type] = old.al[type];
-      });
-    }
+    Object.keys(log).forEach((k) => log[k].forEach(([from, to, v]) => {
+      const kind = ALARMS[k] ? k : Number(k);
+      items.push([from, kind, v]);
+      if (to > from) items.push([to, kind, v]);
+    }));
+    items.sort((a, b) => a[0] - b[0]).forEach((item) => replay(day, item, {}));
     days[key] = day;
-    const today = dayKey(Date.now());
-    if (key >= shiftDay(today, -1)) [6, 7].forEach((slot) => env[slot].forEach((cell, m) => envMin[slot].set(m, cell))); // xu hướng chỉ cần vài giờ gần nhất
-    if (key === today) liveBuf.forEach((item) => replay(day, item, {}));
+    // Xu hướng chỉ cần vài giờ gần nhất; phút nào đã đo trực tiếp thì giữ nguyên
+    if (key >= shiftDay(dayKey(Date.now()), -1)) [6, 7].forEach((slot) => env[slot].forEach((cell, m) => { if (!envMin[slot].has(m)) envMin[slot].set(m, cell); }));
+  }
+
+  function takeDay(key, points) { // gói thiếu (ít mẫu hơn lần trước) thì bỏ qua
+    if (!points || (days[key] && days[key].n > points.length)) return;
+    buildDay(key, points.sort((a, b) => a[0] - b[0]));
   }
 
   function onEraHistories(list) {
     if (!Array.isArray(list)) return;
-    const slotOf = {}, byDay = new Map();
+    const slotOf = {}, byDay = new Map(), wait = histPending;
     HIST_SLOTS.forEach((n) => { if (rtConfigs[n]) slotOf[rtConfigs[n].id] = n; });
-    let answered = false;
+    let answered = false, inRange = 0;
     list.forEach((cfg) => {
       if (!cfg || !Array.isArray(cfg.data)) return;
       answered = true;
       const slot = slotOf[cfg.id];
       if (slot === undefined) return;
+      let hit = false;
       cfg.data.forEach((p) => {
         const t = pointTime(Array.isArray(p) ? p[0] : p.x);
         if (!Number.isFinite(t)) return;
         const key = dayKey(t);
+        hit = hit || Boolean(wait && wait.keys.includes(key));
         if (!byDay.has(key)) byDay.set(key, []);
         byDay.get(key).push([t, slot, Array.isArray(p) ? p[1] : p.y]);
       });
+      if (hit) inRange++;
     });
     if (!answered) return; // gói đầu tiên của E-Ra chỉ có tên biến, chưa có số liệu
+    let late = false;
     byDay.forEach((points, key) => {
-      if (!requested.has(key) || (days[key] && days[key].n > points.length && key !== dayKey(Date.now()))) return;
-      buildDay(key, points.sort((a, b) => a[0] - b[0]));
+      if (wait && wait.keys.includes(key)) {
+        if (points.length >= (wait.got[key] || []).length) wait.got[key] = points;
+      } else if (requested.has(key) && !(days[key] && days[key].n >= points.length)) { takeDay(key, points); late = true; }
     });
-    if (histPending && (byDay.has(histPending.key) || byDay.size === 0)) {
-      if (!days[histPending.key]) days[histPending.key] = newDay();
-      histPending.finish(true);
-    }
-    renderHistory();
+    if (wait) wait.answer(inRange >= historyConfigs.length, inRange > 0);
+    if (late) renderHistory();
   }
 
-  function requestDay(key) {
+  function requestRange(keys) { // keys: các ngày liền nhau, mới nhất đứng đầu
     return new Promise((resolve) => {
-      const finish = (ok) => { clearTimeout(timer); histPending = null; resolve(ok); };
-      const timer = setTimeout(() => finish(false), HIST_TIMEOUT_MS);
-      histPending = { key, finish };
-      requested.add(key);
-      const end = Math.min(dayStart(shiftDay(key, 1)) - 1000, Date.now());
-      eraWidget.requestHistories(new Date(dayStart(key)).toISOString(), new Date(end).toISOString());
+      const got = {};
+      let timer = setTimeout(() => finish(false), HIST_TIMEOUT_MS);
+      function finish(ok) {
+        clearTimeout(timer);
+        histPending = null;
+        if (ok) keys.forEach((key) => { takeDay(key, got[key]); if (!days[key]) buildDay(key, []); });
+        resolve(ok);
+      }
+      const answer = (full, any) => {
+        clearTimeout(timer);
+        if (full) finish(true); else timer = setTimeout(() => finish(true), any ? HIST_QUIET_MS : HIST_QUIET_MS * 2);
+      };
+      histPending = { keys, got, answer };
+      keys.forEach((key) => requested.add(key));
+      const end = Math.min(dayStart(shiftDay(keys[0], 1)) - 1000, Date.now());
+      eraWidget.requestHistories(new Date(dayStart(keys[keys.length - 1])).toISOString(), new Date(end).toISOString());
     });
   }
 
@@ -2942,20 +2968,27 @@
     try {
       do {
         histAgain = false;
-        const today = dayKey(Date.now()), yesterday = shiftDay(today, -1), night = new Date().getHours() < 3;
+        const today = dayKey(Date.now()), yesterday = shiftDay(today, -1), night = new Date().getHours() < 3, chunks = [];
         // Ngày cũ đã tải hai lần ra cùng số mẫu thì lấy từ bộ nhớ trình duyệt; 3 giờ đầu ngày cần thêm hôm qua để tính xu hướng.
-        const want = lastDays(histDays).filter((key) => key === today ||
-          !(days[key] && days[key].ok) && !requested.has(key) || night && key === yesterday && !requested.has(key));
+        lastDays(histDays).filter((key) => key === today ||
+          !(days[key] && days[key].ok) && !requested.has(key) || night && key === yesterday && !requested.has(key)).forEach((key) => {
+          const last = chunks[chunks.length - 1];
+          if (last && last.length < HIST_CHUNK && shiftDay(last[last.length - 1], -1) === key) last.push(key); else chunks.push([key]);
+        });
         let failed = 0;
-        for (let i = 0; i < want.length && !demoTimer && !histAgain; i++) {
-          histStatus = say(`Đang tải lịch sử ${i + 1}/${want.length}`, `Loading history ${i + 1}/${want.length}`);
+        for (let i = 0; i < chunks.length && !demoTimer && !histAgain; i++) {
+          histStatus = say(`Đang tải lịch sử ${i + 1}/${chunks.length}`, `Loading history ${i + 1}/${chunks.length}`);
           renderHistStatus();
-          const before = days[want[i]] ? days[want[i]].n : -1;
-          const ok = await requestDay(want[i]);
-          if (!ok) requested.delete(want[i]);
-          else if (want[i] !== today && days[want[i]].n === before) days[want[i]].ok = true;
+          const before = chunks[i].map((key) => (days[key] ? days[key].n : -1));
+          const ok = await requestRange(chunks[i]);
+          chunks[i].forEach((key, j) => {
+            if (!ok) requested.delete(key);
+            else if (key !== today && days[key].n === before[j]) days[key].ok = true;
+          });
           failed = ok ? 0 : failed + 1;
           if (failed >= 2) break; // E-Ra không trả lời, để lần làm mới sau
+          renderHistory();
+          renderTrend();
         }
         histStatus = failed ? 'E-Ra chưa trả lịch sử, sẽ thử lại sau' : '';
       } while (histAgain && !demoTimer);
@@ -2967,10 +3000,21 @@
 
   // ---------- 8d. Ghi tiếp bằng giá trị trực tiếp ----------
   const offlineSince = {};
-  function downFor30s(name, state) { // true = mất trên 30 giây, false = đang tốt, null = chưa kết luận
-    if (state !== 'offline') { delete offlineSince[name]; return state === 'online' ? false : null; }
-    offlineSince[name] = offlineSince[name] || Date.now();
-    return Date.now() - offlineSince[name] >= 30000 ? true : null;
+  // true = mất trên 30 giây, false = đang tốt, null = chưa kết luận. Trang không nhận được gói nào thì không kết luận là thiết bị hỏng.
+  function downFor30s(name, state, lastPacketAt) {
+    const now = Date.now();
+    if (state !== 'offline' || now - lastPacketAt > MODBUS_TIMEOUT_MS) { delete offlineSince[name]; return state === 'online' ? false : null; }
+    offlineSince[name] = offlineSince[name] || now;
+    return now - offlineSince[name] >= 30000 ? true : null;
+  }
+  // Nối dài đoạn cũ khi giá trị không đổi (số đo lệch không quá 2 đơn vị thô và không đổi trạng thái cảnh báo).
+  const analog = { 6: 1, 7: 1, 22: 1 };
+  const alarmOf = (slot, raw) => ALARM_TYPES.filter((type) => ALARMS[type].slot === slot && ALARMS[type].on(ALARMS[type].conv(raw))).join();
+  function logLive(key, t, kind, value) {
+    const v = kind === 23 ? value % 2 : kind === 8 ? (value > 5 ? 10 : 0) : value;
+    const day = liveLog[key] = liveLog[key] || {}, runs = day[kind] = day[kind] || [], run = runs[runs.length - 1];
+    if (run && t - run[1] < 90000 && (run[2] === v || analog[kind] && Math.abs(run[2] - v) <= 2 && alarmOf(kind, run[2]) === alarmOf(kind, v))) run[1] = t;
+    else if (runs.length < RUN_CAP) runs.push([t, t, v]);
   }
   function replay(day, [t, kind, value], env) {
     return typeof kind === 'number' ? feed(day, kind, t, value, env) : markAlarm(day, kind, t, value) ? [kind] : [];
@@ -2982,17 +3026,21 @@
     const items = [];
     HIST_SLOTS.forEach((slot) => {
       if (slot === 20 || slot === 21 || rawValues[slot] === undefined) return; // hai bit kết nối xét ở downFor30s
+      if (slot === 3 && historyConfigs.length) return; // điện năng lấy theo lịch sử E-Ra, giá trị trực tiếp có lúc là số cũ
       const live = slot === 3 ? pzem : slot <= 7 ? es35 : slot >= 12 && slot <= 18 ? vfd || es35 : vfd;
       if (live) items.push([t, slot, rawValues[slot]]);
     });
     const f = getFaults();
     items.push([t, 'en', vfd ? f.encLost : null], [t, 'ol', vfd ? f.overload : null], [t, 'pd', vfd ? f.proxDiff : null],
-      [t, 'es', downFor30s('es', es35ConnectionState)], [t, 'vf', downFor30s('vf', vfdConnectionState)],
-      [t, 'pz', downFor30s('pz', pzemConnectionState)]);
+      [t, 'es', downFor30s('es', es35ConnectionState, lastEs35PacketAt)], [t, 'vf', downFor30s('vf', vfdConnectionState, lastVfdPacketAt)],
+      [t, 'pz', downFor30s('pz', pzemConnectionState, lastPzemPacketAt)]);
 
     if (!days[key]) days[key] = newDay();
     const started = items.flatMap((item) => replay(days[key], item, envMin));
-    liveBuf = liveBuf.filter((item) => t - item[0] < 900000).concat(items);
+    items.forEach(([, kind, value]) => {
+      const v = typeof kind === 'number' ? cleanRaw(kind, value) : value;
+      if (v !== null && kind !== 3) logLive(key, t, kind, v);
+    });
     if (started.length) {
       showToast(say('CẢNH BÁO: ', 'WARNING: ') + started.map((type) => tt(ALARMS[type].name)).join(', '));
       saveCache();
@@ -3200,10 +3248,11 @@
     collectSwitching().events.map((r) => [fmtTime(r.t), tt(SWITCHES[r.slot]), tt(r.on ? 'Đóng' : 'Cắt'), r.on ? '' : heldText(r.held)])));
 
   // ---------- 8h. Dự đoán xu hướng nhiệt độ, độ ẩm ----------
-  // Hồi quy tuyến tính y = a + b·x trên trung bình từng phút của 60 phút gần nhất (x = 0 là hiện tại), kéo dài 30 phút.
-  // Dải dự đoán ± 2 lần sai số chuẩn (khoảng 95 %).
+  // Hồi quy tuyến tính y = a + b·x trên 60 phút gần nhất (x = 0 là hiện tại), kéo dài 30 phút.
+  // Điểm trực tiếp cách nhau 1 phút, điểm lịch sử E-Ra cách nhau 10 phút, nên mỗi điểm có trọng số bằng khoảng thời gian nó đại diện.
+  // Dải dự đoán 95 %: ± t · sai số chuẩn, t lấy gần đúng theo phân bố Student.
   const TREND = {
-    window: 60, need: 10, ahead: 30, show: 180,
+    window: 60, need: 10, points: 5, fresh: 15, ahead: 30, show: 180,
     6: { key: 'temp', unit: '°C', flat: 0.3, span: 4, color: '#dc2626', name: ['Nhiệt độ', 'Temperature'], lo: 'tMin', hi: 'tMax' },
     7: { key: 'hum', unit: '%', flat: 1, span: 10, color: '#0284c7', name: ['Độ ẩm', 'Humidity'], lo: 'hMin', hi: 'hMax' }
   };
@@ -3212,13 +3261,17 @@
   function trendOf(slot) {
     const now = Date.now() / 60000, cfg = TREND[slot], pts = [];
     viewEnv()[slot].forEach(([sum, n], m) => { const x = m + 0.5 - now; if (x >= -TREND.window && x <= 0.5) pts.push([x, sum / n]); });
-    if (pts.length < TREND.need) return { have: pts.length };
-    const n = pts.length, mx = pts.reduce((s, p) => s + p[0], 0) / n, my = pts.reduce((s, p) => s + p[1], 0) / n;
-    const sxx = pts.reduce((s, p) => s + (p[0] - mx) ** 2, 0), b = pts.reduce((s, p) => s + (p[0] - mx) * (p[1] - my), 0) / sxx;
-    const a = my - b * mx, err = Math.sqrt(pts.reduce((s, p) => s + (p[1] - a - b * p[0]) ** 2, 0) / (n - 2));
-    const steady = Math.abs(b * 60) < cfg.flat || Math.abs(b) < 2 * err / Math.sqrt(sxx);
+    pts.sort((p, q) => p[0] - q[0]);
+    const n = pts.length, lastX = n ? pts[n - 1][0] : -Infinity, long = n ? lastX - pts[0][0] : 0;
+    if (lastX < -TREND.fresh) return { have: 0 }; // số đo đã cũ
+    if (n < TREND.points || long < TREND.need) return { have: Math.min(TREND.need - 1, Math.floor(long)) };
+    const w = pts.map((p, i) => Math.min(10, ((i < n - 1 ? pts[i + 1][0] : p[0] + 1) - (i ? pts[i - 1][0] : p[0] - 1)) / 2));
+    const sum = (f) => pts.reduce((s, p, i) => s + w[i] * f(p), 0), sw = sum(() => 1), mx = sum((p) => p[0]) / sw, my = sum((p) => p[1]) / sw;
+    const sxx = sum((p) => (p[0] - mx) ** 2) * n / sw, b = sum((p) => (p[0] - mx) * (p[1] - my)) * n / sw / sxx, a = my - b * mx;
+    const err = Math.sqrt(sum((p) => (p[1] - a - b * p[0]) ** 2) / sw * n / (n - 2)), df = n - 2, t95 = 1.96 + 2.37 / df + 2.8 / df ** 2;
+    const steady = Math.abs(b * 60) < cfg.flat || Math.abs(b) < t95 * err / Math.sqrt(sxx);
     const clamp = (v) => (slot === 7 ? Math.min(100, Math.max(0, v)) : v);
-    const at = (x) => clamp(a + b * x), half = (x) => 2 * err * Math.sqrt(1 + 1 / n + (x - mx) ** 2 / sxx);
+    const at = (x) => clamp(a + b * x), half = (x) => t95 * err * Math.sqrt(1 + 1 / n + (x - mx) ** 2 / sxx);
     const edge = b > 0 ? limits[cfg.hi] : limits[cfg.lo], eta = steady ? NaN : (edge - a) / b;
     return { perHour: b * 60, steady, at, half, clamp, eta: eta > 0 && eta <= TREND.ahead ? Math.max(1, Math.round(eta)) : null };
   }
@@ -3261,7 +3314,7 @@
       const now = Date.now(), from = Math.floor(now / 60000) - TREND.show, past = [];
       [...viewEnv()[slot].entries()].filter(([m]) => m >= from).sort((x, y) => x[0] - y[0]).forEach(([m, [sum, n]]) => {
         const last = past[past.length - 1];
-        if (last && m * 60000 - last[0] > 300000) past.push([last[0] + 60000, null]); // mất dữ liệu trên 5 phút thì ngắt nét
+        if (last && m * 60000 - last[0] > 1500000) past.push([last[0] + 60000, null]); // mất dữ liệu trên 25 phút thì ngắt nét
         past.push([m * 60000, Number((sum / n).toFixed(2))]);
       });
       const steps = r.have === undefined ? [0, 5, 10, 15, 20, 25, 30] : [];
@@ -3408,6 +3461,7 @@
   }
   if (eraWidget) {
     eraWidget.on('configuration', onEraConfig);
+    eraWidget.on('values', () => { if (document.hidden && !demoTimer) recordLive(); }); // trang bị ẩn thì đồng hồ của trình duyệt chạy chậm
     if (eraConfigured) onEraConfig();
     setInterval(() => { if (!document.hidden) loadHistory(); }, HIST_REFRESH_MS);
   }
